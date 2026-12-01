@@ -182,39 +182,43 @@ pub fn listen_raw_input(timeout: Option<u64>) -> Result<()> {
                         ts, ep.interface_name, len, hex_slice
                     );
 
-                    if ep.interface_name.contains("MI_00") && len >= 3 {
-                        let btn_mask = buf[0];
-                        let mut pressed = Vec::new();
-                        if (btn_mask & 0x01) != 0 {
-                            pressed.push("Left");
-                        }
-                        if (btn_mask & 0x02) != 0 {
-                            pressed.push("Right");
-                        }
-                        if (btn_mask & 0x04) != 0 {
-                            pressed.push("Middle");
-                        }
-                        if (btn_mask & 0x08) != 0 {
-                            pressed.push("Side1(Fwd)");
-                        }
-                        if (btn_mask & 0x10) != 0 {
-                            pressed.push("Side2(Back)");
-                        }
+                    if ep.interface_name.contains("MI_00") {
+                        if let Some((btn_mask, dx, dy, wheel)) =
+                            crate::device::decode_mouse_hid_report(hex_slice)
+                        {
+                            let mut pressed = Vec::new();
+                            if (btn_mask & 0x01) != 0 {
+                                pressed.push("Left");
+                            }
+                            if (btn_mask & 0x02) != 0 {
+                                pressed.push("Right");
+                            }
+                            if (btn_mask & 0x04) != 0 {
+                                pressed.push("Middle");
+                            }
+                            if (btn_mask & 0x08) != 0 {
+                                pressed.push("Side1(Fwd)");
+                            }
+                            if (btn_mask & 0x10) != 0 {
+                                pressed.push("Side2(Back)");
+                            }
 
-                        let dx = buf[1] as i8;
-                        let dy = buf[2] as i8;
-                        let wheel = if len >= 4 { buf[3] as i8 } else { 0 };
-
+                            print!(
+                                " -> Buttons: [{}] | dX: {:6}, dY: {:6}, Wheel: {:4}",
+                                if pressed.is_empty() {
+                                    "None".to_string()
+                                } else {
+                                    pressed.join("+")
+                                },
+                                dx,
+                                dy,
+                                wheel
+                            );
+                        }
+                    } else if ep.interface_name.contains("Col04") && len >= 4 && buf[0] == 0x42 {
                         print!(
-                            " -> Buttons: [{}] | dX: {:4}, dY: {:4}, Wheel: {:2}",
-                            if pressed.is_empty() {
-                                "None".to_string()
-                            } else {
-                                pressed.join("+")
-                            },
-                            dx,
-                            dy,
-                            wheel
+                            " -> Vendor Input 0x42: {:02x} {:02x} {:02x}",
+                            buf[1], buf[2], buf[3]
                         );
                     } else if ep.interface_name.contains("Col01") && len >= 2 {
                         print!(

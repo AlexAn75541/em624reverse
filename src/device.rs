@@ -20,6 +20,45 @@ pub const PROFILE_SIZE: usize = 2048;
 pub const CHUNK_SIZE: usize = 7;
 pub const TOTAL_CHUNKS: usize = 293;
 
+/// Decode EM624 MI_00 mouse HID input reports.
+/// Matches the live device report descriptor (`1BCF:08B8` interface 0):
+/// 6 bytes `[buttons, dX_lo, dX_hi, dY_lo, dY_hi, wheel_i8]`, with 4-byte boot fallback.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn decode_mouse_hid_report(report: &[u8]) -> Option<(u8, i16, i16, i8)> {
+    match report {
+        [buttons, xl, xh, yl, yh, wheel, ..] => Some((
+            *buttons,
+            i16::from_le_bytes([*xl, *xh]),
+            i16::from_le_bytes([*yl, *yh]),
+            *wheel as i8,
+        )),
+        [buttons, dx, dy, wheel] => {
+            Some((*buttons, *dx as i8 as i16, *dy as i8 as i16, *wheel as i8))
+        }
+        [buttons, dx, dy] => Some((*buttons, *dx as i8 as i16, *dy as i8 as i16, 0)),
+        _ => None,
+    }
+}
+
+/// Build one `0x40 0x05` direct register write packet for 1 to 3 bytes.
+/// Byte 7 holds the byte count (`1..=3`), so 4 bytes would overwrite the length field.
+pub fn build_register_write_3b(addr: u16, values: &[u8]) -> Result<[u8; 8]> {
+    if values.is_empty() || values.len() > 3 {
+        bail!(
+            "0x40 0x05 register write accepts 1 to 3 bytes, got {}",
+            values.len()
+        );
+    }
+    let mut cmd = [0u8; 8];
+    cmd[0] = REPORT_ID_CMD;
+    cmd[1] = 0x05;
+    cmd[2] = ((addr >> 8) & 0xff) as u8;
+    cmd[3] = (addr & 0xff) as u8;
+    cmd[4..4 + values.len()].copy_from_slice(values);
+    cmd[7] = values.len() as u8;
+    Ok(cmd)
+}
+
 #[allow(dead_code)]
 pub struct InputDevice {
     pub device: HidDevice,
@@ -173,15 +212,7 @@ impl Em624Device {
     pub fn write_registers_3b(&self, start_addr: u16, slice: &[u8]) -> Result<()> {
         for (idx, chunk) in slice.chunks(3).enumerate() {
             let addr = start_addr + (idx as u16) * 3;
-            let mut cmd = [0u8; 8];
-            cmd[0] = REPORT_ID_CMD; // 0x40
-            cmd[1] = 0x05; // Opcode 0x05 (1..3-byte direct I2C EEPROM + live register write)
-            cmd[2] = ((addr >> 8) & 0xff) as u8;
-            cmd[3] = (addr & 0xff) as u8;
-            for (i, &b) in chunk.iter().enumerate() {
-                cmd[4 + i] = b;
-            }
-            cmd[7] = chunk.len() as u8;
+            let cmd = build_register_write_3b(addr, chunk)?;
             self.send_feature_report(&cmd).with_context(|| {
                 format!("Failed to write 3-byte register block at 0x{:04x}", addr)
             })?;
@@ -426,7 +457,7 @@ impl Em624Device {
                 format!("Failed on reading chunk {}/{}", chunk_idx + 1, TOTAL_CHUNKS)
             })?;
             if len > 1 {
-                profile_data.extend_from_slice(&buf[1..8]);
+                profile_data.extend_from_slice(&buf[1..len.min(8)]);
             }
             sleep(Duration::from_millis(4));
             if chunk_idx % 15 == 0 || chunk_idx + 1 == TOTAL_CHUNKS {
@@ -488,7 +519,7 @@ impl Em624Device {
                 )
             })?;
             if read_len > 1 {
-                result.extend_from_slice(&buf[1..8]);
+                result.extend_from_slice(&buf[1..read_len.min(8)]);
             }
             sleep(Duration::from_millis(4));
         }
@@ -522,26 +553,43 @@ impl Em624Device {
         Ok(resp)
     }
 
-    /// Write 1 to 4 raw hardware registers via real-time Opcode 0x40 0x05 (Delphi direct setter)
+    /// Write 1 to 3 raw hardware registers via real-time Opcode 0x40 0x05 (Delphi direct setter)
     #[allow(dead_code)]
     pub fn write_registers(&self, start_addr: u8, values: &[u8]) -> Result<()> {
-        if values.is_empty() || values.len() > 4 {
-            bail!("write_registers accepts 1 to 4 bytes, got {}", values.len());
-        }
-        let mut cmd = [0u8; 8];
-        cmd[0] = REPORT_ID_CMD; // 0x40
-        cmd[1] = 0x05; // Opcode 0x05 (Direct register write)
-        cmd[2] = 0x00;
-        cmd[3] = start_addr; // Target register address
-        for (i, &v) in values.iter().enumerate() {
-            cmd[4 + i] = v;
-        }
-        cmd[7] = values.len() as u8; // Byte count
+        let cmd = build_register_write_3b(u16::from(start_addr), values)?;
         self.send_feature_report(&cmd).context(format!(
             "Failed to write register 0x{:02X} via 0x40 0x05",
             start_addr
         ))?;
         sleep(Duration::from_millis(10));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_em624_16bit_and_boot_mouse_reports() {
+        assert_eq!(
+            decode_mouse_hid_report(&[0x09, 0x00, 0x80, 0xff, 0x7f, 0xff]),
+            Some((0x09, -32768, 32767, -1))
+        );
+        assert_eq!(
+            decode_mouse_hid_report(&[0x01, 0xfe, 0x03, 0x01]),
+            Some((0x01, -2, 3, 1))
+        );
+        assert_eq!(decode_mouse_hid_report(&[0x01, 0x02]), None);
+    }
+
+    #[test]
+    fn builds_valid_3b_register_writes_and_rejects_overflow() {
+        assert_eq!(
+            build_register_write_3b(0x00a4, &[0x01, 0x87, 0x01]).unwrap(),
+            [0x40, 0x05, 0x00, 0xa4, 0x01, 0x87, 0x01, 0x03]
+        );
+        assert!(build_register_write_3b(0x00a4, &[]).is_err());
+        assert!(build_register_write_3b(0x00a4, &[1, 2, 3, 4]).is_err());
     }
 }

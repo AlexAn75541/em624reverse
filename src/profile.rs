@@ -925,8 +925,10 @@ impl MouseProfile {
         self.raw[0x00a4] = 0x01; // Gaming Mode active (0x01 in all 6 original EM624 .bin files)
         self.raw[0x00a8] = 0x0f; // Enable button matrix
         self.raw[0x00aa] = 0x18; // Feature report enable
+        self.is_gaming_mode = true;
 
         self.recalculate_checksums();
+        self.refresh_stages();
     }
 
     /// Refresh decoded button bindings and DPI stage structures from raw buffer
@@ -1383,5 +1385,28 @@ mod tests {
 
         // Clean up temp file
         let _ = std::fs::remove_file(&export_path);
+    }
+
+    #[test]
+    fn test_set_button_binding_refreshes_cached_tables_and_checksums() {
+        let baseline = include_bytes!("../exampleProfiles/DailyUse.bin");
+        let mut profile = MouseProfile::from_bytes(baseline).unwrap();
+        profile.set_active_mode(false);
+        assert!(!profile.is_gaming_mode);
+
+        // Bind slot 4 (Forward) to Spacebar (type 0x02, usage 0x2c, vk auto-filled to 0x20)
+        profile.set_button_binding(4, [0x02, 0x00, 0x2c, 0x00]);
+        assert!(profile.is_gaming_mode);
+        assert_eq!(profile.office_buttons[4].param3, 0x20);
+        assert_eq!(profile.gaming_buttons[4].param3, 0x20);
+        assert_eq!(profile.office_buttons[4].description, "Space");
+        assert_eq!(
+            profile.raw[0x00f0],
+            MouseProfile::calculate_checksum(&profile.raw[0x00c0..0x00f0])
+        );
+        assert_eq!(
+            profile.raw[0x0121],
+            MouseProfile::calculate_checksum(&profile.raw[0x00f1..0x0121])
+        );
     }
 }
