@@ -90,11 +90,11 @@ impl Em624App {
                         pal.card_border
                     };
 
-                    let frame = egui::Frame::none()
+                    let frame = egui::Frame::NONE
                         .fill(bg_color)
                         .stroke(Stroke::new(1.5_f32, border_col))
-                        .rounding(6.0)
-                        .inner_margin(egui::Margin::symmetric(10.0, 7.0));
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::symmetric(10, 7));
 
                     let response = frame.show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -145,7 +145,7 @@ impl Em624App {
                                 .color(Color32::BLACK),
                         )
                         .fill(pal.accent)
-                        .rounding(6.0),
+                        .corner_radius(6.0),
                     )
                     .on_hover_text(
                         "Click to remap this physical mouse button using standard, media, macro, or keyboard hotkeys.",
@@ -207,6 +207,7 @@ impl Em624App {
             8.0,
             pal.card_bg,
             Stroke::new(1.0_f32, Color32::from_rgb(40, 50, 68)),
+            egui::StrokeKind::Middle,
         );
 
         // Mouse texture positioned with top margin so badge (3) is fully visible
@@ -291,28 +292,29 @@ impl Em624App {
                 } else {
                     &self.profile.office_buttons[*slot_idx].description
                 };
-                egui::show_tooltip(
-                    ui.ctx(),
+                egui::Tooltip::always_open(
+                    ui.ctx().clone(),
                     ui.layer_id(),
-                    egui::Id::new(format!("switch_tip_{}", slot_idx)),
-                    |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("Switch {}: {}", btn_num, binding_text))
-                                .strong()
-                                .color(Color32::from_rgb(0, 242, 254)),
-                        );
-                        ui.label(
-                            egui::RichText::new("Hardware: Huano Blue Shell 50M Click Rated")
-                                .small()
-                                .color(Color32::from_rgb(140, 160, 190)),
-                        );
-                        ui.label(
-                            egui::RichText::new("Click to configure rebind")
-                                .small()
-                                .color(Color32::from_rgb(46, 213, 115)),
-                        );
-                    },
-                );
+                    ui.scope_id().with(("switch_tip", slot_idx)),
+                    egui::PopupAnchor::Pointer,
+                )
+                .show(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Switch {}: {}", btn_num, binding_text))
+                            .strong()
+                            .color(Color32::from_rgb(0, 242, 254)),
+                    );
+                    ui.label(
+                        egui::RichText::new("Hardware: Huano Blue Shell 50M Click Rated")
+                            .small()
+                            .color(Color32::from_rgb(140, 160, 190)),
+                    );
+                    ui.label(
+                        egui::RichText::new("Click to configure rebind")
+                            .small()
+                            .color(Color32::from_rgb(46, 213, 115)),
+                    );
+                });
             }
 
             let (fill_col, text_col, stroke_col, leader_col, dot_col) = if is_selected {

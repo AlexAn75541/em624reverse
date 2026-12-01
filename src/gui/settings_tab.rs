@@ -19,11 +19,11 @@ impl Em624App {
         ui.add_space(14.0);
 
         // Active Development & Hardware Safety Warning Callout
-        egui::Frame::none()
+        egui::Frame::NONE
             .fill(Color32::from_rgb(32, 22, 8))
             .stroke(Stroke::new(1.5_f32, Color32::from_rgb(255, 165, 0)))
-            .rounding(6.0)
-            .inner_margin(12.0)
+            .corner_radius(6.0)
+            .inner_margin(12)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
@@ -396,7 +396,7 @@ impl Em624App {
                 }
 
                 ui.label(Strings::font_source_label(lang));
-                egui::ComboBox::from_id_source("cloud_font_source_selector")
+                egui::ComboBox::from_id_salt("cloud_font_source_selector")
                     .selected_text(self.font_source_option.display_name())
                     .show_ui(ui, |ui| {
                         ui.selectable_value(
@@ -477,7 +477,7 @@ impl Em624App {
                                 .map(|v| v.label.as_str())
                                 .unwrap_or("Select variant");
 
-                            egui::ComboBox::from_id_source("font_variant_selector_dropdown")
+                            egui::ComboBox::from_id_salt("font_variant_selector_dropdown")
                                 .selected_text(current_label)
                                 .show_ui(ui, |ui| {
                                     let mut variant_changed = false;

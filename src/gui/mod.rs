@@ -627,7 +627,8 @@ impl Em624App {
 }
 
 impl eframe::App for Em624App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         self.poll_font_verification(ctx);
         self.poll_io_worker(ctx);
 
@@ -698,7 +699,7 @@ impl eframe::App for Em624App {
         }
 
         // Top Navigation Header
-        egui::TopBottomPanel::top("top_header").show(ctx, |ui| {
+        egui::Panel::top("top_header").show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.heading(
@@ -806,13 +807,13 @@ impl eframe::App for Em624App {
         });
 
         // 1st Floor: Action Buttons Toolbar (Bottom-most bar)
-        self.render_first_floor_action_bar(ctx);
+        self.render_first_floor_action_bar(ui);
 
         // 2nd Floor: Dedicated Status & Non-blocking IO Progress Bar (Stacked directly above action buttons)
-        self.render_second_floor_status_bar(ctx);
+        self.render_second_floor_status_bar(ui);
 
         // Central Content Area (Fully responsive ScrollArea for all tabs)
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| match self.active_tab {

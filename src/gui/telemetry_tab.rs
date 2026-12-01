@@ -224,6 +224,7 @@ impl Em624App {
                         6.0,
                         Color32::from_rgb(14, 18, 26),
                         Stroke::new(1.0_f32, Color32::from_rgb(35, 45, 65)),
+                        egui::StrokeKind::Middle,
                     );
 
                     let max_scale_hz = 1200.0_f32;
@@ -398,7 +399,13 @@ impl Em624App {
                         (Color32::from_rgb(18, 22, 32), Color32::from_rgb(45, 58, 82))
                     };
 
-                    pad_painter.rect(pad_rect, 8.0, pad_bg, Stroke::new(1.5_f32, pad_stroke));
+                    pad_painter.rect(
+                        pad_rect,
+                        8.0,
+                        pad_bg,
+                        Stroke::new(1.5_f32, pad_stroke),
+                        egui::StrokeKind::Middle,
+                    );
 
                     let center = pad_rect.center();
                     let title_text = if is_active {

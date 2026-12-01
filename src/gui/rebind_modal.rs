@@ -303,7 +303,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([32.0, 26.0], egui::SelectableLabel::new(is_sel, name))
+                            .add_sized([32.0, 26.0], egui::Button::selectable(is_sel, name))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, vk]);
@@ -323,7 +323,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([36.0, 28.0], egui::SelectableLabel::new(is_sel, name))
+                            .add_sized([36.0, 28.0], egui::Button::selectable(is_sel, name))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, vk]);
@@ -363,7 +363,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([72.0, 28.0], egui::SelectableLabel::new(is_sel, label))
+                            .add_sized([72.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, vk]);
@@ -383,7 +383,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([42.0, 28.0], egui::SelectableLabel::new(is_sel, name))
+                            .add_sized([42.0, 28.0], egui::Button::selectable(is_sel, name))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, vk]);
@@ -421,7 +421,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([80.0, 28.0], egui::SelectableLabel::new(is_sel, label))
+                            .add_sized([80.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, vk]);
@@ -453,7 +453,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([110.0, 28.0], egui::SelectableLabel::new(is_sel, label))
+                            .add_sized([110.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, vk]);

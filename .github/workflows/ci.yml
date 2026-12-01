@@ -29,16 +29,11 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js (Latest)
-        uses: actions/setup-node@v4
-        with:
-          node-version: 'latest'
+        uses: actions/checkout@v7.0.1
 
       - name: Setup MSVC for ARM64
         if: matrix.target == 'aarch64-pc-windows-msvc'
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@v1.13.0
         with:
           arch: x64_arm64
 
@@ -55,7 +50,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cache Cargo registry and target
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -69,18 +64,18 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy / Linter
-        run: cargo clippy --target ${{ matrix.target }} --all-targets -- -D warnings
+        run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
 
       - name: Unit Tests (Host Native)
         if: matrix.target != 'aarch64-pc-windows-msvc'
-        run: cargo test --release --target ${{ matrix.target }}
+        run: cargo test --locked --release --target ${{ matrix.target }}
 
       - name: Unit Tests (Compile Check for Cross-Target)
         if: matrix.target == 'aarch64-pc-windows-msvc'
-        run: cargo test --no-run --release --target ${{ matrix.target }}
+        run: cargo test --locked --no-run --release --target ${{ matrix.target }}
 
       - name: Build Release Binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target ${{ matrix.target }}
 
       - name: Package Windows (.zip)
         if: matrix.platform == 'windows'
@@ -109,14 +104,14 @@ jobs:
 
       - name: Upload Windows Package Artifact
         if: matrix.platform == 'windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: package-windows-${{ matrix.arch }}
           path: em624-windows-${{ matrix.arch }}.zip
 
       - name: Upload Linux Package Artifact
         if: matrix.platform == 'linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: package-linux-x64
           path: em624-linux-x64.zip
@@ -130,27 +125,22 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js (Latest)
-        uses: actions/setup-node@v4
-        with:
-          node-version: 'latest'
+        uses: actions/checkout@v7.0.1
 
       - name: Download Windows x64 Package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           name: package-windows-x64
           path: packages
 
       - name: Download Windows ARM64 Package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           name: package-windows-arm64
           path: packages
 
       - name: Download Linux x64 Package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8.0.2
         with:
           name: package-linux-x64
           path: packages

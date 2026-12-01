@@ -67,7 +67,7 @@ impl Em624App {
                     Color32::from_rgb(50, 70, 95)
                 },
             ))
-            .rounding(4.0);
+            .corner_radius(4.0);
 
             if ui
                 .add(sub_btn)

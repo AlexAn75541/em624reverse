@@ -128,6 +128,7 @@ impl Em624App {
                         4.0,
                         Color32::from_rgb(14, 18, 26),
                         Stroke::new(1.0_f32, Color32::from_rgb(35, 45, 65)),
+                        egui::StrokeKind::Middle,
                     );
 
                     let stage_w = (spec_rect.width() - 8.0) / (num_stages as f32).max(1.0);
@@ -150,6 +151,7 @@ impl Em624App {
                             3.0,
                             if is_cur { bar_color } else { Color32::from_rgba_premultiplied(c.r / 3, c.g / 3, c.b / 3, 200) },
                             Stroke::new(if is_cur { 1.5_f32 } else { 1.0_f32 }, if is_cur { Color32::WHITE } else { bar_color }),
+                            egui::StrokeKind::Middle,
                         );
 
                         spec_painter.text(
@@ -328,7 +330,7 @@ impl Em624App {
                             let btn = egui::Button::new(btn_text)
                                 .fill(bg_col)
                                 .stroke(Stroke::new(1.0_f32, stroke_col))
-                                .rounding(4.0);
+                                .corner_radius(4.0);
 
                             if ui.add(btn).clicked() {
                                 changed_rate = Some(*rate);

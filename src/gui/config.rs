@@ -328,14 +328,15 @@ pub fn configure_fonts(ctx: &egui::Context, custom_font: Option<(&str, &[u8])>) 
 
     fonts.font_data.insert(
         "Dosis-Bold".to_owned(),
-        egui::FontData::from_static(include_bytes!("../../assets/fonts/Dosis-Bold.ttf")),
+        egui::FontData::from_static(include_bytes!("../../assets/fonts/Dosis-Bold.ttf")).into(),
     );
 
     fonts.font_data.insert(
         "CascadiaMono-NF".to_owned(),
         egui::FontData::from_static(include_bytes!(
             "../../assets/fonts/CaskaydiaMonoNerdFont-Bold.ttf"
-        )),
+        ))
+        .into(),
     );
 
     let mut prop = Vec::new();
@@ -344,7 +345,7 @@ pub fn configure_fonts(ctx: &egui::Context, custom_font: Option<(&str, &[u8])>) 
     if let Some((custom_name, custom_bytes)) = custom_font {
         fonts.font_data.insert(
             custom_name.to_owned(),
-            egui::FontData::from_owned(custom_bytes.to_vec()),
+            egui::FontData::from_owned(custom_bytes.to_vec()).into(),
         );
         prop.push(custom_name.to_owned());
         mono.push(custom_name.to_owned());

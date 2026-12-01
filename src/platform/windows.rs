@@ -39,7 +39,7 @@ const RI_MOUSE_WHEEL: u16 = 0x0400;
 pub fn trim_working_set() {
     unsafe {
         let heap = windows_sys::Win32::System::Memory::GetProcessHeap();
-        if heap != 0 {
+        if !heap.is_null() {
             let _ = windows_sys::Win32::System::Memory::HeapCompact(heap, 0);
         }
         let handle = windows_sys::Win32::System::Threading::GetCurrentProcess();
@@ -211,8 +211,8 @@ pub fn start_device_monitor() -> Receiver<DeviceStatus> {
                     0,
                     0,
                     HWND_MESSAGE,
-                    0,
-                    0,
+                    null_mut(),
+                    null_mut(),
                     null_mut(),
                 )
             };
@@ -259,7 +259,7 @@ pub fn start_device_monitor() -> Receiver<DeviceStatus> {
                 }
             }
 
-            if hwnd != 0 {
+            if !hwnd.is_null() {
                 unsafe { DestroyWindow(hwnd) };
             }
         })
@@ -281,13 +281,13 @@ pub fn listen_raw_input(timeout: Option<u64>) -> Result<()> {
             0,
             0,
             HWND_MESSAGE,
-            0,
-            0,
+            null_mut(),
+            null_mut(),
             null_mut(),
         )
     };
 
-    if hwnd == 0 {
+    if hwnd.is_null() {
         bail!("Failed to create Windows Raw Input message receiver window.");
     }
 

@@ -5,13 +5,13 @@ use eframe::egui::{self, Color32, ProgressBar, RichText};
 
 impl Em624App {
     /// 1st Floor: Bottom Action Button Bar (At the very bottom of the window)
-    pub fn render_first_floor_action_bar(&mut self, ctx: &egui::Context) {
+    pub fn render_first_floor_action_bar(&mut self, ui: &mut egui::Ui) {
         let pal = self.palette();
         let busy = self.is_io_busy();
 
-        egui::TopBottomPanel::bottom("bottom_action_floor_1")
-            .exact_height(38.0)
-            .show(ctx, |ui| {
+        egui::Panel::bottom("bottom_action_floor_1")
+            .exact_size(38.0)
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
 
@@ -153,12 +153,12 @@ impl Em624App {
 
     /// 2nd Floor: Dedicated Status Report & Progress Bar (Directly on top of 1st Floor Action Bar)
     /// Has the exact same width and height as the 1st floor action bar, creating a clean stacked 2-story bar.
-    pub fn render_second_floor_status_bar(&mut self, ctx: &egui::Context) {
+    pub fn render_second_floor_status_bar(&mut self, ui: &mut egui::Ui) {
         let pal = self.palette();
 
-        egui::TopBottomPanel::bottom("bottom_status_floor_2")
-            .exact_height(38.0)
-            .show(ctx, |ui| {
+        egui::Panel::bottom("bottom_status_floor_2")
+            .exact_size(38.0)
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     // Left side: Status message
                     ui.label(

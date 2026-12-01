@@ -238,11 +238,16 @@ fn extract_ttf_url(css: &str) -> Option<String> {
     None
 }
 
-fn fetch_google_fonts(name: &str) -> Result<(String, String, Vec<u8>), String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
+fn font_agent(timeout_secs: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(timeout_secs)))
         .user_agent("curl/7.68.0")
-        .build();
+        .build()
+        .into()
+}
+
+fn fetch_google_fonts(name: &str) -> Result<(String, String, Vec<u8>), String> {
+    let agent = font_agent(6);
 
     let mut candidates = vec![name.trim().to_string()];
     let title_cased = to_title_case(name.trim());
@@ -264,12 +269,13 @@ fn fetch_google_fonts(name: &str) -> Result<(String, String, Vec<u8>), String> {
             };
 
             if resp.status() == 200 {
-                if let Ok(css_text) = resp.into_string() {
+                if let Ok(css_text) = resp.into_body().read_to_string() {
                     if let Some(ttf_url) = extract_ttf_url(&css_text) {
                         if let Ok(font_resp) = agent.get(&ttf_url).call() {
                             if font_resp.status() == 200 {
                                 let mut bytes = Vec::new();
                                 if font_resp
+                                    .into_body()
                                     .into_reader()
                                     .take(10 * 1024 * 1024)
                                     .read_to_end(&mut bytes)
@@ -293,10 +299,7 @@ fn fetch_google_fonts(name: &str) -> Result<(String, String, Vec<u8>), String> {
 }
 
 fn fetch_fontshare(name: &str) -> Result<(String, String, Vec<u8>), String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
-        .user_agent("curl/7.68.0")
-        .build();
+    let agent = font_agent(6);
 
     let slug = to_kebab_case(name.trim());
     let css_url = format!("https://api.fontshare.com/v2/css?f[]={slug}@400,700");
@@ -307,7 +310,7 @@ fn fetch_fontshare(name: &str) -> Result<(String, String, Vec<u8>), String> {
         .map_err(|e| format!("Fontshare connection error: {e}"))?;
 
     if resp.status() == 200 {
-        if let Ok(css_text) = resp.into_string() {
+        if let Ok(css_text) = resp.into_body().read_to_string() {
             if let Some(mut ttf_url) = extract_ttf_url(&css_text) {
                 if ttf_url.starts_with("//") {
                     ttf_url = format!("https:{ttf_url}");
@@ -316,6 +319,7 @@ fn fetch_fontshare(name: &str) -> Result<(String, String, Vec<u8>), String> {
                     if font_resp.status() == 200 {
                         let mut bytes = Vec::new();
                         if font_resp
+                            .into_body()
                             .into_reader()
                             .take(10 * 1024 * 1024)
                             .read_to_end(&mut bytes)
@@ -337,10 +341,7 @@ fn fetch_fontshare(name: &str) -> Result<(String, String, Vec<u8>), String> {
 }
 
 pub fn fetch_direct_url(url: &str) -> Result<(String, String, Vec<u8>), String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
-        .user_agent("curl/7.68.0")
-        .build();
+    let agent = font_agent(8);
 
     let resp = agent
         .get(url)
@@ -349,7 +350,8 @@ pub fn fetch_direct_url(url: &str) -> Result<(String, String, Vec<u8>), String> 
 
     if resp.status() == 200 {
         let mut bytes = Vec::new();
-        resp.into_reader()
+        resp.into_body()
+            .into_reader()
             .take(15 * 1024 * 1024)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
@@ -474,10 +476,7 @@ pub fn fetch_font_variants(
         return Err("Font name cannot be blank".to_string());
     }
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
-        .user_agent("curl/7.68.0")
-        .build();
+    let agent = font_agent(6);
 
     let mut variants = Vec::new();
 
@@ -493,7 +492,7 @@ pub fn fetch_font_variants(
         for css_url in urls {
             if let Ok(resp) = agent.get(&css_url).call() {
                 if resp.status() == 200 {
-                    if let Ok(css) = resp.into_string() {
+                    if let Ok(css) = resp.into_body().read_to_string() {
                         parse_css_font_faces(&css, &mut variants);
                         if !variants.is_empty() {
                             break;
@@ -514,7 +513,7 @@ pub fn fetch_font_variants(
         );
         if let Ok(resp) = agent.get(&css_url).call() {
             if resp.status() == 200 {
-                if let Ok(css) = resp.into_string() {
+                if let Ok(css) = resp.into_body().read_to_string() {
                     parse_css_font_faces(&css, &mut variants);
                 }
             }

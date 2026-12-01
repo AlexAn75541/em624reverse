@@ -131,6 +131,7 @@ impl Em624App {
                         8.0,
                         Color32::from_rgb(14, 18, 25),
                         Stroke::new(1.0_f32, Color32::from_rgb(35, 45, 65)),
+                        egui::StrokeKind::Middle,
                     );
 
                     // Mouse aspect ratio from authentic chassis photo (296 x 522 px)
@@ -357,6 +358,7 @@ impl Em624App {
                                     6.0,
                                     bg_col,
                                     Stroke::new(if is_active { 1.5_f32 } else { 1.0_f32 }, stroke_col),
+                                    egui::StrokeKind::Middle,
                                 );
 
                                 // Active indicator icon/dot
@@ -442,7 +444,7 @@ impl Em624App {
                         )
                         .fill(if is_full { Color32::from_rgb(0, 180, 230) } else { Color32::from_rgb(20, 26, 38) })
                         .stroke(Stroke::new(1.0_f32, if is_full { Color32::from_rgb(0, 242, 254) } else { Color32::from_rgb(45, 60, 85) }))
-                        .rounding(4.0);
+                        .corner_radius(4.0);
 
                         if ui.add(full_btn).clicked() && !is_full {
                             self.profile.set_led_brightness(false);
@@ -456,7 +458,7 @@ impl Em624App {
                         )
                         .fill(if !is_full { Color32::from_rgb(0, 180, 230) } else { Color32::from_rgb(20, 26, 38) })
                         .stroke(Stroke::new(1.0_f32, if !is_full { Color32::from_rgb(0, 242, 254) } else { Color32::from_rgb(45, 60, 85) }))
-                        .rounding(4.0);
+                        .corner_radius(4.0);
 
                         if ui.add(half_btn).clicked() && is_full {
                             self.profile.set_led_brightness(true);
