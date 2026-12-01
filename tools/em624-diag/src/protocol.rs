@@ -1,0 +1,272 @@
+use std::collections::BTreeMap;
+
+pub const VID: u16 = 0x1bcf;
+pub const PID: u16 = 0x08b8;
+pub const PROFILE_SIZE: usize = 2048;
+pub const MAGIC: [u8; 4] = [0x1b, 0xcf, 0x08, 0xb8];
+pub const READ_PROFILE: [u8; 8] = [0x40, 0x09, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00];
+pub const CHIP_ID_CMD: [u8; 8] = [0x40, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+pub const DPI_STEPS: [u32; 15] = [
+    200, 400, 600, 800, 1000, 1200, 1600, 2000, 2400, 3200, 4800, 6400, 8000, 10000, 12000,
+];
+
+#[cfg(any(windows, test))]
+pub fn windows_mouse_path(path: &str) -> bool {
+    let path = path.to_ascii_uppercase();
+    let mut parts = path.split('#');
+    parts.next() == Some(r"\\?\HID")
+        && parts.next().is_some_and(|id| {
+            let has = |field| id.split('&').any(|part| part == field);
+            has("VID_1BCF") && has("PID_08B8") && has("MI_00")
+        })
+}
+
+pub fn motion(report: &[u8]) -> Option<(u8, i16, i16, i8)> {
+    let &[buttons, xl, xh, yl, yh, wheel] = report else {
+        return None;
+    };
+    Some((
+        buttons,
+        i16::from_le_bytes([xl, xh]),
+        i16::from_le_bytes([yl, yh]),
+        wheel as i8,
+    ))
+}
+
+pub fn append_chunk(profile: &mut Vec<u8>, report: &[u8]) -> Result<(), &'static str> {
+    if report.len() != 8 || report[0] != 0x41 || profile.len() >= PROFILE_SIZE {
+        return Err("unexpected EM624 profile report");
+    }
+    let take = (PROFILE_SIZE - profile.len()).min(7);
+    profile.extend_from_slice(&report[1..=take]);
+    Ok(())
+}
+
+pub fn checksum(slice: &[u8]) -> u8 {
+    let sum: u32 = slice.iter().map(|&b| u32::from(b)).sum();
+    ((sum ^ 0x5a) & 0xff) as u8
+}
+
+pub struct SectorCheck {
+    pub name: &'static str,
+    pub offset: usize,
+    pub expected: u8,
+    pub actual: u8,
+}
+
+impl SectorCheck {
+    pub fn ok(&self) -> bool {
+        self.expected == self.actual
+    }
+}
+
+pub fn verify_checksums(profile: &[u8]) -> Result<Vec<SectorCheck>, &'static str> {
+    if profile.len() != PROFILE_SIZE {
+        return Err("profile must be 2048 bytes");
+    }
+    let sectors = [
+        ("sector0", 0x0000, 0x00a3),
+        ("sector1", 0x00a4, 0x00bf),
+        ("office", 0x00c0, 0x00f0),
+        ("gaming", 0x00f1, 0x0121),
+        ("footer", 0x03f8, 0x03ff),
+    ];
+    Ok(sectors
+        .into_iter()
+        .map(|(name, start, off)| SectorCheck {
+            name,
+            offset: off,
+            expected: checksum(&profile[start..off]),
+            actual: profile[off],
+        })
+        .collect())
+}
+
+pub fn polling_rate_hz(profile: &[u8]) -> u16 {
+    match (profile[0x0004] >> 4) & 0x03 {
+        0 => 125,
+        1 => 250,
+        2 => 500,
+        _ => 1000,
+    }
+}
+
+pub fn dpi_stages(profile: &[u8]) -> [Option<u32>; 6] {
+    let nibbles = [
+        profile[0x2c] & 0x0f,
+        profile[0x2c] >> 4,
+        profile[0x2d] & 0x0f,
+        profile[0x2d] >> 4,
+        profile[0x2e] & 0x0f,
+        profile[0x2e] >> 4,
+    ];
+    nibbles.map(|idx| DPI_STEPS.get(usize::from(idx)).copied())
+}
+
+pub fn inspect_summary(profile: &[u8]) -> Result<String, &'static str> {
+    if profile.len() != PROFILE_SIZE || profile[..4] != MAGIC {
+        return Err("invalid EM624 2048-byte profile");
+    }
+    let checks = verify_checksums(profile)?;
+    let bad: Vec<_> = checks
+        .iter()
+        .filter(|c| !c.ok())
+        .map(|c| format!("{}@0x{:04x}", c.name, c.offset))
+        .collect();
+    let mode = if (profile[0x00a4] & 0x0f) == 0 {
+        "Office(0x00)"
+    } else {
+        "Gaming(0x01)"
+    };
+    let upper = (profile[0x00a6] >> 3) & 0x07;
+    let stage_count = if upper == 0 { 6 } else { (upper + 1).min(6) };
+    let active_stage = (profile[0x00a6] & 0x07) + 1;
+    let fire_hex: String = profile[0x0122..0x012e]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let footer_hex: String = profile[0x03f8..0x0400]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(format!(
+        "hz={} ori=0x{:02x} mode={} stages={}/{} dpis={:?} led(a5=0x{:02x},a7=0x{:02x},spd38=0x{:02x}) fire[122..12d]={} footer[3f8..3ff]={} bad_chk={:?}",
+        polling_rate_hz(profile),
+        profile[0x0006],
+        mode,
+        active_stage,
+        stage_count,
+        dpi_stages(profile),
+        profile[0x00a5],
+        profile[0x00a7],
+        profile[0x0038],
+        fire_hex,
+        footer_hex,
+        bad
+    ))
+}
+
+pub fn diff_profiles(
+    left: &[u8],
+    right: &[u8],
+) -> Result<Vec<(usize, u8, u8, &'static str)>, &'static str> {
+    if left.len() != PROFILE_SIZE || right.len() != PROFILE_SIZE {
+        return Err("both profiles must be 2048 bytes");
+    }
+    Ok((0..PROFILE_SIZE)
+        .filter(|&i| left[i] != right[i])
+        .map(|i| (i, left[i], right[i], region_label(i)))
+        .collect())
+}
+
+pub fn region_label(offset: usize) -> &'static str {
+    match offset {
+        0x0000..=0x0003 => "magic",
+        0x0004 => "polling/sensor_04",
+        0x0005..=0x0008 => "sensor_fuses",
+        0x002c..=0x002e => "dpi_nibbles",
+        0x0038 => "led_speed",
+        0x0039..=0x004d => "dpi_rgb",
+        0x00a3 => "chk_sector0",
+        0x00a4..=0x00ae => "mode_led_dpi_ctrl",
+        0x00bf => "chk_sector1",
+        0x00c0..=0x00ef => "office_buttons",
+        0x00f0 => "chk_office",
+        0x00f1..=0x0120 => "gaming_buttons",
+        0x0121 => "chk_gaming",
+        0x0122..=0x012f => "fire_key_candidate",
+        0x01f0..=0x03f7 => "macro_slot_area",
+        0x03f8..=0x03fe => "footer_led",
+        0x03ff => "chk_footer",
+        0x0400..=0x07ff => "macro_bank_ext",
+        _ => "other",
+    }
+}
+
+pub fn hz_stats(intervals_us: &[u64]) -> Option<(f64, f64, f64, f64)> {
+    let mut valid: Vec<u64> = intervals_us.iter().copied().filter(|&dt| dt > 0).collect();
+    if valid.is_empty() {
+        return None;
+    }
+    valid.sort_unstable();
+    let mean_dt = valid.iter().map(|&dt| dt as f64).sum::<f64>() / valid.len() as f64;
+    let p50_dt = valid[valid.len() / 2] as f64;
+    let p95_dt = valid[(valid.len() * 95) / 100] as f64;
+    let min_dt = valid[0] as f64;
+    Some((
+        1_000_000.0 / mean_dt,
+        1_000_000.0 / p50_dt,
+        1_000_000.0 / p95_dt,
+        1_000_000.0 / min_dt,
+    ))
+}
+
+pub fn summarize_regions(diffs: &[(usize, u8, u8, &'static str)]) -> BTreeMap<&'static str, usize> {
+    let mut map = BTreeMap::new();
+    for &(_, _, _, label) in diffs {
+        *map.entry(label).or_insert(0) += 1;
+    }
+    map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_exact_windows_hid_identity() {
+        assert!(windows_mouse_path(
+            r"\\?\HID#VID_1BCF&PID_08B8&MI_00#7&abc#{guid}"
+        ));
+        assert!(!windows_mouse_path(
+            r"\\?\HID#VID_1BCF&PID_08B8&MI_01#7&abc#{guid}"
+        ));
+        assert!(!windows_mouse_path(
+            r"\\?\HID#VID_1BCF&PID_08B80&MI_00#7&abc#{guid}"
+        ));
+        assert!(!windows_mouse_path(
+            r"\\?\HID#VID_1234&PID_1111#VID_1BCF&PID_08B8&MI_00#{guid}"
+        ));
+    }
+
+    #[test]
+    fn decodes_native_signed_motion_without_guessing_layout() {
+        assert_eq!(
+            motion(&[0x15, 0, 0x80, 0xff, 0x7f, 0xff]),
+            Some((0x15, -32768, 32767, -1))
+        );
+        assert_eq!(motion(&[0, 0, 0, 0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn profile_read_has_exact_header_and_chunk_bounds() {
+        assert_eq!(READ_PROFILE, [0x40, 9, 0, 0, 8, 0, 0, 0]);
+        let mut result = Vec::new();
+        for _ in 0..293 {
+            append_chunk(&mut result, &[0x41, 9, 8, 7, 6, 5, 4, 3]).unwrap();
+        }
+        assert_eq!(result.len(), 2048);
+        assert_eq!(&result[2044..], &[9, 8, 7, 6]);
+        assert!(append_chunk(&mut result, &[0x41, 9, 8, 7, 6, 5, 4, 3]).is_err());
+        assert!(append_chunk(&mut Vec::new(), &[0x42; 8]).is_err());
+        assert!(append_chunk(&mut Vec::new(), &[0x41; 7]).is_err());
+    }
+
+    #[test]
+    fn checksums_and_hz_stats_verify_real_ranges() {
+        let mut raw = vec![0u8; PROFILE_SIZE];
+        raw[..4].copy_from_slice(&MAGIC);
+        raw[0x0004] = 0xef;
+        raw[0x00a3] = checksum(&raw[0x0000..0x00a3]);
+        raw[0x00bf] = checksum(&raw[0x00a4..0x00bf]);
+        raw[0x00f0] = checksum(&raw[0x00c0..0x00f0]);
+        raw[0x0121] = checksum(&raw[0x00f1..0x0121]);
+        raw[0x03ff] = checksum(&raw[0x03f8..0x03ff]);
+        assert!(verify_checksums(&raw).unwrap().iter().all(SectorCheck::ok));
+        assert_eq!(polling_rate_hz(&raw), 500);
+        let (mean, p50, _, max) = hz_stats(&[1000, 1000, 2000]).unwrap();
+        assert!((mean - 750.0).abs() < 0.1);
+        assert!((p50 - 1000.0).abs() < 0.1);
+        assert!((max - 1000.0).abs() < 0.1);
+    }
+}
