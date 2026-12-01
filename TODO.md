@@ -21,13 +21,9 @@ This document tracks all hardware capabilities, firmware registers, and driver f
 
 ## Detailed Root-Cause Assertions & Ghidra Decompilation Proof
 
-### 1. Why `write_profile` Previously Failed to Latch Live MCU Registers (`0x005a02e0` vs Dead Code `0x005b7c8c`)
-- **Assertion**: Function `0x005b7c8c` (`0x40 0x07 00 00 08 00` + 293 chunks of `0x41` + `0x40 0x0E`) has **zero callers** in `EM624 Mouse.exe`. On the Sunplus SPCP6651B MCU, `0x40 0x07` only writes EEPROM backing pages (`>= 0x00C0`) and does **not** update active peripheral registers (`0x0000..0x00BF`).
-- **Decompiled Proof (`MemoToDataBuf_OnClick` at `0x005a02e0` & `DefaultParameterConfirm1` at `0x0059bdf8`)**:
-  1. **Sector 0 (`0x0000..0x00A3`, 164 bytes)**: Written via `FUN_005b8304` using **41 packets of `0x40 0x05` (4-byte direct register writes)**.
-  2. **Sector 1 (`0x00A4..0x00BF`, 28 bytes)**: Written via `FUN_005b8304` using **7 packets of `0x40 0x05` (4-byte direct register writes)**.
-  3. **Button Tables & Macros (`>= 0x00C0`)**: Written via `FUN_005b888c` (`0x40 0x07` + `0x41` 7-byte chunks) in 5 exact segments: `0x00C0..0x0121` (98B), `0x0122..0x012D` (12B), `0x0130..0x01D7` (168B), `0x03F0..0x03FF` (16B), and `0x0400..0x07FF` (1024B), followed by commit header `[0x40, 0x07, 0xB4, 0x00, 0x30, 0x00, 0x01, 0x00]`.
-  4. **Live Reload Toggles (`0x0059c103` & `0x005742c2`)**: Sends `0x40 0x05` Mode Toggle (`0x00A4 <- 0x0F`, then `0x00A4 <- 0x01/0x00`) to reload the 12-button table into live RAM, and `0x00A6` stage toggle to reload active CPI & RGB LED color.
+### 1. Verify Profile Persistence — [UNFINISHED]
+- The [stock full-profile branch](docs/manual/protocol.md#stock-and-rust-write-paths) at `0x005a02e0` calls `0x005b888c` for one 2048-byte stream, then sends `0x0E` through `0x0055c744`. `0x005b7c8c` is not the recovered writer entry.
+- Rust uses direct writes and segmented streams instead. Whether either path persists across power loss remains unverified. Save a baseline readback to a temporary path before any controlled write/readback/power-cycle comparison.
 
 ### Item 3: LED Backlight & Lighting Effects — [STATUS: UNFINISHED - AWAITING VISUAL VERIFICATION]
 - **Assertions (Why Previous LED Code Failed)**:

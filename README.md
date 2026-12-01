@@ -82,12 +82,10 @@ The desktop companion app adopts the modern modular architecture inspired by the
 
 ### 1. USB HID Feature Reports (Interface 1, Col 04)
 - **Feature Report `0x40` (Control Dispatcher, 8 bytes)**:
-  - `0x40 0x07 [offset_lsb, offset_msb, len_lsb, len_msb, 0, 0]`: Prepares 2048-byte EEPROM write.
-  - `0x40 0x09 [offset_lsb, offset_msb, len_lsb, len_msb, 0, 0]`: Prepares direct register or profile read.
-  - `0x40 0x0D [0...]`: Live soft-apply (applies RAM buffer to active registers without reboot) & Chip ID query.
-  - `0x40 0x0E [0...]`: EEPROM flash burn (commits RAM to persistent flash and resets USB bus).
-- **Feature Report `0x41` (Data Streaming, 8 bytes)**:
-  - `[0x41, B0, B1, B2, B3, B4, B5, B6]`: Transmits payload memory in 7-byte slices across 293 chunks with 4–6ms inter-packet pacing.
+  - `0x40 0x07 [offset_msb, offset_lsb, len_msb, len_lsb, 0, 0]`: Prepares a streamed write.
+  - `0x40 0x09 [offset_msb, offset_lsb, len_msb, len_lsb, 0, 0]`: Prepares a streamed read.
+  - `0x40 0x0E [0...]`: Observed after one stock full-profile write. EEPROM persistence and USB reset behavior are unverified.
+- **Feature Report `0x41` (Data Streaming, 8 bytes)**: Seven payload bytes. One 2048-byte stream takes 293 chunks. Rust splits the write into separate segments. See [protocol evidence](docs/manual/protocol.md#stock-and-rust-write-paths).
 
 ### 2. 5-Sector Hardware Checksum Formula
 The Sunplus SPCP6651B microcontroller enforces 5 separate checksum sectors:

@@ -69,11 +69,7 @@ The driver automatically:
 During EEPROM write, the console logs `Windows error 0x0000001F` or Linux returns `Broken Pipe (-EPIPE)`.
 
 ### Explanation:
-**This is NOT an error — it is a successful flash confirmation.**
-
-When the driver transmits Opcode `0x0E` (`40 0e 00 00 00 00 00 00`), the Sunplus MCU commits the RAM buffer into permanent EEPROM flash. To finalize this operation, the MCU **momentarily power-cycles its internal USB controller**, causing the USB bus to drop connection for ~200 milliseconds.
-
-Windows logs this sudden disconnection as `0x0000001F` (`ERROR_GEN_FAILURE`), while Linux logs `-EPIPE`. The reversed driver explicitly intercepts these specific return codes and treats them as a successful flash event.
+Neither `ERROR_GEN_FAILURE` nor `-EPIPE` confirms a successful write. The stock executable sends `0x0E` after one full-profile stream; the [current Rust path](protocol.md#stock-and-rust-write-paths) does not. If a transfer fails, reconnect the mouse and read the profile to a temporary file before retrying. Confirm persistence by comparing readback after a power cycle.
 
 ---
 

@@ -81,57 +81,9 @@ crate::platform::trim_working_set();
 
 The driver communicates with the Sunplus SPCP6651B MCU exclusively using **USB HID Feature Reports** over **Interface 1, Collection 04** (`Usage Page 0xFF00, Usage 0x01`).
 
-### The 4-Stage Hardware Flash Pipeline
+### Current Profile Write Path
 
-When saving settings to the physical mouse, the driver executes the following sequence:
-
-```
-[Profile Data] 
-       │
-       ▼
- 1. Prepare Write ────► Opcode 0x40 0x07 (Offset: 0x0000, Length: 0x0800)
-       │
-       ▼
- 2. Stream Data   ────► 293 chunks of Report 0x41 (7 bytes payload each, 4-6ms pacing)
-       │
-       ▼
- 3. Soft Apply    ────► Opcode 0x40 0x0D (Loads tables into MCU active registers)
-       │
-       ▼
- 4. Commit Flash  ────► Opcode 0x40 0x0E (Burns RAM to EEPROM & resets USB bus)
-```
-
-### Code Implementation (`src/device.rs`):
-
-```rust
-// 1. Prepare 2048-byte write
-let prep = [0x40, 0x07, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00];
-device.send_feature_report(&prep)?;
-
-// 2. Stream 293 chunks of 7 bytes
-for chunk in profile.raw.chunks(7) {
-    let mut report = [0u8; 8];
-    report[0] = 0x41;
-    report[1..1 + chunk.len()].copy_from_slice(chunk);
-    if chunk.len() < 7 {
-        report[1 + chunk.len()..].fill(0xFF); // Pad final chunk
-    }
-    device.send_feature_report(&report)?;
-    std::thread::sleep(std::time::Duration::from_millis(5));
-}
-
-// 3. Soft Apply (Opcode 0x0D)
-let apply = [0x40, 0x0D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-device.send_feature_report(&apply)?;
-
-// 4. Commit to EEPROM (Opcode 0x0E)
-let commit = [0x40, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-match device.send_feature_report(&commit) {
-    Ok(_) => (),
-    Err(e) if is_bus_reset_error(&e) => (), // Expected code 0x1F on bus reset
-    Err(e) => return Err(e),
-}
-```
+[`write_profile_with_progress`](../../src/device.rs) uses direct `0x05` writes for registers, segmented `0x07`/`0x41` streams for profile ranges, and optional LED commands. Each stream uses a big-endian offset and length, 7-byte chunks, and `0xFF` padding for a short final chunk. Rust sends no explicit final `0x0D` or `0x0E`. The [stock full-profile path](protocol.md#stock-and-rust-write-paths) differs; EEPROM persistence has not been confirmed.
 
 ---
 

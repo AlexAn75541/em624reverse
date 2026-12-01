@@ -37,17 +37,13 @@
 - **Key Method Pointers (Decompiled)**:
   - `Btn_Confirm1_1Click` (Apply / Save Settings): Address `0x0059bc8c` (File offset `0x19b08c`)
   - `Btn_DefaultClick` (Factory Reset): Address `0x0057c93c` (File offset `0x17bd3c`)
-  - `FlashMemoryWriteRoutine`: Address `0x005b7c8c` (File offset `0x1b7c8c`)
-  - `SendControlReport_0x40`: Address `0x005b7218` (File offset `0x1b7218`)
-  - `SendDataChunkReport_0x41`: Address `0x005b728c` (File offset `0x1b728c`)
+  - Stock stream writer: `0x005b888c`
+  - Stock `0x40` control builder: `0x005b7e18`
+  - Stock `0x41` chunk builder: `0x005b7e8c`
   - Factory Defaults Buffer: In-memory table at address `0x005c7cdc` (2048 bytes)
 
-### Flash Write Assembly Workflow (`0x005b7c8c`):
-1. Allocates 8-byte buffer for Report `0x40`.
-2. Sends `0x40 0x07` (Start Write): sets offset `0x0000`, length `0x0800` (2048 bytes).
-3. Divides 2048 bytes into 7-byte slices (`idiv 7` -> 292 full chunks + 1 chunk of 4 bytes padded with `0xFF` to 7 bytes = 293 chunks total).
-4. For each chunk, formats Report `0x41` [ReportID 0x41, Byte0, Byte1, ..., Byte6] and transmits via `HidD_SetFeature`.
-5. Transmits Commit `0x40 0x0E`. On receiving this opcode, the Sunplus MCU commits RAM to EEPROM and momentarily power-cycles its USB bus.
+### Observed Stock Full-Profile Path
+`0x005a02e0` calls the stream writer with offset `0` and length `0x800`. It sends `0x40 0x07` and streams 293 `0x41` chunks, then the caller reaches a `0x40 0x0E` report through `0x0055c744`. See [protocol evidence](docs/manual/protocol.md#stock-and-rust-write-paths). Persistence, reset timing, and a separate `0x0D` step are not established.
 
 ---
 
@@ -55,20 +51,19 @@
 
 All configuration occurs via USB HID Feature Reports on Interface 1 / Col04.
 
-### Feature Report 0x40: Control Dispatcher (8 bytes)
+### Feature Report 0x40: Prepare Write/Read Layout (8 bytes)
 ```
 Byte 0: 0x40 (Report ID)
 Byte 1: Opcode
-Byte 2: Address Offset LSB
-Byte 3: Address Offset MSB
-Byte 4: Data Length LSB
-Byte 5: Data Length MSB
+Byte 2: Address Offset MSB
+Byte 3: Address Offset LSB
+Byte 4: Data Length MSB
+Byte 5: Data Length LSB
 Byte 6: Reserved (0x00)
 Byte 7: Reserved (0x00)
 ```
 - **`Opcode 0x07` (Prepare Write)**: `40 07 00 00 08 00 00 00` (Prepare 2048-byte write starting at offset 0).
-- **`Opcode 0x0E` (Commit to Flash)**: `40 0e 00 00 00 00 00 00` (Burns RAM buffer into persistent EEPROM).
-- **`Opcode 0x0D` (Apply / Soft Reset)**: `40 0d 00 00 00 00 00 00` (Applies settings to sensor registers without reboot).
+- **`Opcode 0x0E` (Stock post-stream command)**: `40 0e 00 00 00 00 00 00` (MCU effect unverified).
 - **`Opcode 0x09` (Prepare Read)**: `40 09 00 00 08 00 00 00` (Requests 2048-byte read starting at offset 0).
 
 ### Feature Report 0x41: Data Streaming (8 bytes)
@@ -77,7 +72,8 @@ Byte 0: 0x41 (Report ID)
 Byte 1..7: 7-byte raw payload slice from profile memory
 ```
 - Total chunks per 2048-byte profile: **293 chunks**.
-- Inter-chunk transfer delay: 4ms to 6ms.
+- Rust inter-chunk delay: 8 ms. Minimum safe delay unverified.
+- Vendor Input report `0x42`: three payload bytes plus ID; meaning unverified.
 
 ---
 
@@ -159,7 +155,7 @@ Checksum = (Sum_of_bytes ^ 0x5A) & 0xFF
 
 ### Real-Time GUI Keybinding & Hardware Flash Pipeline
 1. **Mode Synchronized Rebinding**: Sunplus SPCP6651B MCU maintains dual button tables (`0x00C0` Office and `0x00F1` Gaming), steered by Mode Byte `0x00A4` (`0x00` Office, `0x01` Gaming). To ensure physical hardware buttons never become unresponsive if an internal mode toggle occurs (e.g. via Fn/Mode switch keys), custom keybindings applied in GUI are synchronized to both tables and `0x00A4` is explicitly set to active mode.
-2. **Opcode 0x0D Soft Apply**: Before issuing Commit Opcode `0x40 0x0E`, the driver transmits Opcode `0x40 0x0D` (`apply_soft_reset`) matching Delphi `FlashMemoryWriteRoutine` at `0x005b7c8c`. This forces the MCU to reload incoming button tables into live registers prior to the EEPROM burn and bus reset.
+2. **Current transport**: `src/device.rs` combines `0x05` direct writes and segmented `0x07`/`0x41` streams. It sends no explicit final `0x0D` or `0x0E`.
 
 ---
 
@@ -206,12 +202,12 @@ cargo run -- apply-profile exampleProfiles/DailyUse.em624
 ## 8. Current Project State & Known Issues
 
 ### Verified Functionality
-- [x] Official Delphi executable decompiled and analyzed (`TForm1` event handlers at `0x0059bc8c`, flash writer at `0x005b7c8c`).
+- [x] Stock full-profile branch, stream writer, and control/chunk builders recovered from the Delphi executable.
 - [x] Extracted 497 assets (`assets/` containing bitmaps, cursor groups, dialogs, INI, and RCDATA).
 - [x] Identified Sunplus MCU VID (`0x1BCF`) and PID (`0x08B8`).
-- [x] Fully mapped USB HID Feature Report protocol (`0x40` commands, `0x41` 7-byte chunk streaming).
+- [x] Matched `0x40` and `0x41` Feature report framing to the attached mouse descriptor.
 - [x] Isolated vendor configuration interface on `Page 0xFF00, Usage 0x01` (`MI_01&Col04`).
-- [x] Handled MCU EEPROM flash burn and bus reset response code (`0x0000001F`).
+- [ ] Verify persistence across a power cycle; a USB error alone does not confirm a flash write.
 - [x] Decoded 2048-byte profile binary format (DPI stages, colors, active stage masks).
 - [x] Successfully write custom DPI levels and custom RGB LED colors into mouse hardware.
 - [x] Decoded exact 12-key button mapping tables (Office mode `0x00C0` and Gaming mode `0x00F1`).
