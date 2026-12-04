@@ -53,3 +53,6 @@ logs/
 /.pi/
 /graphify-out/
 /.cocoindex_code/
+Cargo.lock
+Cargo.lock
+Cargo.lock
