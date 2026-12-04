@@ -111,4 +111,8 @@ fn calculate_checksum(slice: &[u8]) -> u8 {
 | `0x005b89f0`, `0x005b8ae0` | Call the `0x41` chunk builder at `0x005b7e8c`. |
 | `0x0055c784`–`0x0055c789` | Loads opcode `0x0E`, not `0x0D`, then calls `0x005b7e18` with zero payload fields. |
 
-**Current Rust:** [`write_profile_with_progress`](../../src/device.rs) combines direct `0x05` register writes, segmented `0x07`/`0x41` streams, and optional LED commands. It sends no explicit final `0x0D` or `0x0E`. Neither a successful host transfer nor a USB error proves EEPROM persistence. Do not change the sequence based on static analysis alone; compare readback before and after a controlled power cycle first.
+**Current Rust:** [`write_profile_with_progress`](../../src/device.rs) combines direct `0x05` register writes, segmented `0x07`/`0x41` streams, and optional LED commands. It sends no explicit final `0x0D` or `0x0E`. Neither a successful host transfer nor a USB error proves EEPROM persistence.
+
+**Linux GUI USB reset [UNFINISHED]:** Flash requests a USB reset only after a successful write. **Reset USB** requests the same operation without writing a profile. Both require write access to the selected EM624's `/dev/bus/usb/BBB/DDD` node; neither elevates privileges. This is a USB bus reset, not a power cycle or a USB/IP detach/attach. A successful reset does not establish button activation.
+
+**Observed WarThunder → DailyUse transition:** After applying `DailyUse.bin` in the Rust app, the 2,048-byte device readback matched that file, but both side buttons still emitted WarThunder's Gaming bindings (`Ctrl+Numpad1` and `Ctrl+Numpad2`). After unplugging and reattaching, the readback was unchanged and the side buttons emitted the stored DailyUse Gaming bindings (`Meta+D` and `Shift+Meta+S`). This verifies persistence and activation after reconnect for this transition, not the effect of `0x0E`. Verify the stock post-stream command on hardware before changing the Rust write sequence.

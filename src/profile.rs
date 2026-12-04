@@ -870,42 +870,6 @@ impl MouseProfile {
         self.recalculate_checksums();
     }
 
-    /// Map 1-based physical button number (1..=7) to 0-based hardware slot in the 12-button table:
-    /// - Button 1 (Left Click) -> Slot 0 (0x00C0 / 0x00F1)
-    /// - Button 2 (Right Click) -> Slot 3 (0x00CC / 0x00FD)
-    /// - Button 3 (Middle Click) -> Slot 6 (0x00D8 / 0x0109)
-    /// - Button 4 (Forward / Side 1 Front) -> Slot 4 (0x00D0 / 0x0101)
-    /// - Button 5 (Backward / Side 2 Rear) -> Slot 1 (0x00C4 / 0x00F5)
-    /// - Button 6 (DPI + / Top Front) -> Slot 5 (0x00D4 / 0x0105)
-    /// - Button 7 (DPI Loop / Top Back) -> Slot 7 (0x00DC / 0x010D)
-    pub const fn button_num_to_slot(btn_num: u8) -> usize {
-        match btn_num {
-            1 => 0, // Left Click
-            2 => 3, // Right Click
-            3 => 6, // Middle Click
-            4 => 4, // Forward (Side 1 Front)
-            5 => 1, // Backward (Side 2 Rear)
-            6 => 5, // DPI + (Top Front)
-            7 => 7, // DPI Loop (Top Back)
-            _ => 0,
-        }
-    }
-
-    /// Map 0-based hardware slot in the 12-button table to 1-based physical button number (1..=7).
-    #[allow(dead_code)]
-    pub const fn slot_to_button_num(slot: usize) -> u8 {
-        match slot {
-            0 => 1,
-            3 => 2,
-            6 => 3,
-            4 => 4,
-            1 => 5,
-            5 => 6,
-            7 => 7,
-            _ => 1,
-        }
-    }
-
     /// Set keybinding for physical button slot (0..11) and synchronize to both Office and Gaming tables.
     /// Auto-fills Param3 with the Windows VK code when Type == 0x02 (Keyboard) and Param3 == 0x00,
     /// matching `Key_AssemblyClick` (0x005828b0).
@@ -922,17 +886,7 @@ impl MouseProfile {
         self.raw[office_offset..office_offset + 4].copy_from_slice(&binding);
         self.raw[gaming_offset..gaming_offset + 4].copy_from_slice(&binding);
 
-        self.raw[0x00a4] = 0x01; // Gaming Mode active (0x01 in all 6 original EM624 .bin files)
-        self.raw[0x00a8] = 0x0f; // Enable button matrix
-        self.raw[0x00aa] = 0x18; // Feature report enable
-        self.is_gaming_mode = true;
-
         self.recalculate_checksums();
-        self.refresh_stages();
-    }
-
-    /// Refresh decoded button bindings and DPI stage structures from raw buffer
-    pub fn refresh_decoded_buttons(&mut self) {
         self.refresh_stages();
     }
 
@@ -1394,9 +1348,23 @@ mod tests {
         profile.set_active_mode(false);
         assert!(!profile.is_gaming_mode);
 
-        // Bind slot 4 (Forward) to Spacebar (type 0x02, usage 0x2c, vk auto-filled to 0x20)
-        profile.set_button_binding(4, [0x02, 0x00, 0x2c, 0x00]);
-        assert!(profile.is_gaming_mode);
+        let original = profile.raw.clone();
+        let sides = [(1, [0x02, 0x00, 0x14, 0x51]), (4, [0x02, 0x00, 0x2c, 0x20])];
+        for (slot, binding) in sides {
+            profile.set_button_binding(slot, [binding[0], binding[1], binding[2], 0]);
+        }
+        assert!(!profile.is_gaming_mode);
+        assert_eq!(&profile.raw[0x00a4..0x00c0], &original[0x00a4..0x00c0]);
+        for base in [0x00c0, 0x00f1] {
+            for slot in 0..12 {
+                let offset = base + slot * 4;
+                let expected = sides
+                    .iter()
+                    .find(|(i, _)| *i == slot)
+                    .map_or(&original[offset..offset + 4], |(_, bytes)| &bytes[..]);
+                assert_eq!(&profile.raw[offset..offset + 4], expected);
+            }
+        }
         assert_eq!(profile.office_buttons[4].param3, 0x20);
         assert_eq!(profile.gaming_buttons[4].param3, 0x20);
         assert_eq!(profile.office_buttons[4].description, "Space");

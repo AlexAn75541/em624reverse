@@ -51,6 +51,15 @@ impl Em624App {
                         self.flash_to_mouse();
                     }
 
+                    #[cfg(target_os = "linux")]
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Reset USB [UNFINISHED]"))
+                        .on_hover_text("Reset only the EM624. Does not power-cycle the device.")
+                        .clicked()
+                    {
+                        self.reset_mouse_usb();
+                    }
+
                     ui.separator();
 
                     // Load Profile button

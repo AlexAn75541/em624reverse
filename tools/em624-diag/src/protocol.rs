@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt::Write};
 
 pub const VID: u16 = 0x1bcf;
 pub const PID: u16 = 0x08b8;
@@ -80,6 +80,41 @@ pub fn verify_checksums(profile: &[u8]) -> Result<Vec<SectorCheck>, &'static str
             actual: profile[off],
         })
         .collect())
+}
+
+pub fn simulate_side_buttons(profile: &[u8]) -> Result<String, &'static str> {
+    if profile.len() != PROFILE_SIZE || profile[..4] != MAGIC {
+        return Err("invalid EM624 2048-byte profile");
+    }
+    if verify_checksums(profile)?.iter().any(|sector| !sector.ok()) {
+        return Err("invalid EM624 profile checksums");
+    }
+    let (mode, base) = match profile[0xa4] & 0x0f {
+        0 => ("Office", 0xc0),
+        1 => ("Gaming", 0xf1),
+        _ => return Err("unsupported EM624 profile mode"),
+    };
+    let mut output = format!("Offline simulation: {mode} table; isolated presses, no hardware I/O");
+    for slot in [2, 5] {
+        let offset = base + (slot - 1) * 4;
+        let binding = &profile[offset..offset + 4];
+        let action = match binding {
+            [0x01, mask @ (0x01 | 0x02 | 0x04 | 0x08 | 0x10), ..] => format!(
+                "mouse press {:02x?}; release {:02x?}",
+                [*mask, 0, 0, 0, 0, 0],
+                [0u8; 6]
+            ),
+            [0x02, modifier, usage, _] => format!(
+                "keyboard press modifier=0x{modifier:02x} usage=0x{usage:02x}; release modifier=0x00 usage=0x00"
+            ),
+            _ => format!("unsupported action 0x{:02x}", binding[0]),
+        };
+        let _ = write!(
+            output,
+            "\nslot {slot} @0x{offset:04x} {binding:02x?}: {action}"
+        );
+    }
+    Ok(output)
 }
 
 pub fn polling_rate_hz(profile: &[u8]) -> u16 {
@@ -250,6 +285,38 @@ mod tests {
         assert!(append_chunk(&mut result, &[0x41, 9, 8, 7, 6, 5, 4, 3]).is_err());
         assert!(append_chunk(&mut Vec::new(), &[0x42; 8]).is_err());
         assert!(append_chunk(&mut Vec::new(), &[0x41; 7]).is_err());
+    }
+
+    #[test]
+    fn simulates_both_side_slots_from_the_active_table() {
+        let osu = include_bytes!("../../../exampleProfiles/OSU.bin");
+        let simulated = simulate_side_buttons(osu).unwrap();
+        assert!(simulated.contains("Office"));
+        assert!(simulated.contains("slot 2 @0x00c4 [01, 08, 00, 02]: mouse press [08, 00, 00, 00, 00, 00]; release [00, 00, 00, 00, 00, 00]"));
+        assert!(
+            simulated
+                .contains("slot 5 @0x00d0 [01, 10, 00, 00]: mouse press [10, 00, 00, 00, 00, 00]")
+        );
+
+        let valorant = include_bytes!("../../../exampleProfiles/Valorant+CS2.bin");
+        let simulated = simulate_side_buttons(valorant).unwrap();
+        assert!(simulated.contains("Gaming"));
+        assert!(simulated.contains("slot 2 @0x00f5 [02, 00, 20, 00]: keyboard press modifier=0x00 usage=0x20; release modifier=0x00 usage=0x00"));
+        assert!(
+            simulated.contains(
+                "slot 5 @0x0101 [02, 00, 14, 00]: keyboard press modifier=0x00 usage=0x14"
+            )
+        );
+
+        let ln = include_bytes!("../../../exampleProfiles/LN.bin");
+        assert!(
+            simulate_side_buttons(ln)
+                .unwrap()
+                .contains("unsupported action 0x03")
+        );
+        let mut invalid = *valorant;
+        invalid[0xf5] ^= 1;
+        assert!(simulate_side_buttons(&invalid).is_err());
     }
 
     #[test]

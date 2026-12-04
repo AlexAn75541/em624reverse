@@ -5,10 +5,10 @@ use crate::profile::{format_hid_key_name, MouseProfile};
 use eframe::egui::{self, Color32, Vec2};
 
 impl Em624App {
-    pub fn init_rebind_modal(&mut self, btn_num: u8, is_gaming: bool) {
+    pub fn init_rebind_modal(&mut self, slot_idx: usize, is_gaming: bool) {
         let base_off = if is_gaming { 0x00f1 } else { 0x00c0 };
-        let slot = MouseProfile::button_num_to_slot(btn_num);
-        let off = base_off + slot * 4;
+        let off = base_off + (slot_idx - 1) * 4;
+        self.editing_slot = Some((slot_idx, is_gaming));
         let mut cur = [0u8; 4];
         cur.copy_from_slice(&self.profile.raw[off..off + 4]);
         self.rebind_candidate = Some(cur);
@@ -75,47 +75,6 @@ impl Em624App {
             _ => {
                 self.rebind_category = 0;
             }
-        }
-    }
-
-    #[allow(dead_code)]
-    fn apply_and_cache_binding(&mut self, slot_idx: usize, is_gaming: bool) {
-        if let Some(bytes) = self.rebind_candidate {
-            let base_off = if is_gaming { 0x00f1 } else { 0x00c0 };
-            let off = base_off + (slot_idx - 1) * 4;
-            self.profile.raw[off..off + 4].copy_from_slice(&bytes);
-
-            // Also synchronize to complementary mode table (Office / Gaming)
-            // so physical hardware buttons ALWAYS trigger the rebound action regardless of
-            // internal MCU mode switch state.
-            let alt_base_off = if is_gaming { 0x00c0 } else { 0x00f1 };
-            let alt_off = alt_base_off + (slot_idx - 1) * 4;
-            self.profile.raw[alt_off..alt_off + 4].copy_from_slice(&bytes);
-
-            // Set active mode byte 0x00a4 (0xF1 Gaming, 0x00 Office)
-            self.profile.raw[0x00a4] = if is_gaming { 0xf1 } else { 0x00 };
-            self.profile.raw[0x00aa] = 0x18; // Feature report enable
-            self.profile.raw[0x03f9] &= 0x7f; // Clear button lockout flag
-
-            self.profile.apply_safe_profile();
-            self.profile.refresh_stages();
-
-            // Auto-save to cached profile
-            self.save_to_cached_profile();
-
-            let btn_num = slot_idx_to_button_num(slot_idx);
-            let desc = format_binding_desc(&bytes);
-            self.status_message = format!(
-                "Saved Button [{}] as '{}'! Click 'Flash to Mouse' to commit to hardware.",
-                btn_num, desc
-            );
-            self.log_debug(&format!(
-                "[REMAP] Updated slot {} ({}) to bytecode {:02x?} ('{}') (synced to both mode tables & cached)",
-                slot_idx,
-                if is_gaming { "Gaming" } else { "Office" },
-                bytes,
-                desc
-            ));
         }
     }
 
@@ -242,9 +201,7 @@ impl Em624App {
 
         if apply_binding {
             if let Some(binding) = self.rebind_candidate {
-                let slot = MouseProfile::button_num_to_slot(slot_idx as u8);
-                self.profile.set_button_binding(slot, binding);
-                self.profile.refresh_decoded_buttons();
+                self.profile.set_button_binding(slot_idx - 1, binding);
                 let desc = format_binding_desc(&binding);
                 self.status_message = format!(
                     "Button {} configured to '{}'. Click 'Apply Settings' to burn to mouse.",

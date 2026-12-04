@@ -9,11 +9,24 @@ use std::thread;
 
 #[allow(dead_code)]
 pub enum IoProgressMsg {
-    Progress { fraction: f32, message: String },
+    Progress {
+        fraction: f32,
+        message: String,
+    },
     ReadDone(Result<Vec<u8>, String>),
-    FlashDone(Result<(), String>),
+    FlashDone(Result<Option<Result<(), String>>, String>),
+    #[cfg(target_os = "linux")]
+    ResetDone(Result<(), String>),
     LedSyncDone(Result<(), String>),
     ModeSwitchDone(Result<(), String>),
+}
+
+#[cfg(target_os = "linux")]
+fn open_mouse_reset(api: &HidApi) -> anyhow::Result<std::fs::File> {
+    use std::os::unix::ffi::OsStrExt;
+    let candidate = Em624Device::find_candidate(api)?;
+    let path = std::ffi::OsStr::from_bytes(candidate.path().to_bytes());
+    crate::usb_reset::open(std::path::Path::new(path))
 }
 
 impl Em624App {
@@ -59,17 +72,31 @@ impl Em624App {
                         self.io_progress = None;
                         finished = true;
                         match res {
-                            Ok(()) => {
+                            Ok(reset) => {
                                 self.device_connected = true;
-                                self.status_message =
-                                    "Successfully flashed profile to mouse! Settings active immediately."
-                                        .to_string();
+                                self.status_message = match reset {
+                                    Some(Ok(())) => "Profile written; USB reset completed. Activation unverified.".to_string(),
+                                    Some(Err(e)) => format!("Profile written; USB reset failed: {e:#}"),
+                                    None => "Profile written. Activation unverified.".to_string(),
+                                };
                                 self.save_to_cached_profile();
                             }
                             Err(e) => {
                                 self.status_message = format!("Flash failed: {}", e);
                             }
                         }
+                        ctx.request_repaint();
+                        break;
+                    }
+                    #[cfg(target_os = "linux")]
+                    IoProgressMsg::ResetDone(res) => {
+                        self.status_message = match res {
+                            Ok(()) => {
+                                "EM624 USB reset completed. Activation unverified.".to_string()
+                            }
+                            Err(e) => format!("EM624 USB reset failed: {e}"),
+                        };
+                        finished = true;
                         ctx.request_repaint();
                         break;
                     }
@@ -164,6 +191,25 @@ impl Em624App {
         });
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn reset_mouse_usb(&mut self) {
+        if self.is_io_busy() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.io_rx = Some(rx);
+        self.status_message = "Resetting EM624 USB connection...".to_string();
+        thread::spawn(move || {
+            let result = (|| -> anyhow::Result<()> {
+                let api = HidApi::new()?;
+                crate::usb_reset::reset(open_mouse_reset(&api)?)
+            })();
+            let _ = tx.send(IoProgressMsg::ResetDone(
+                result.map_err(|e| format!("{e:#}")),
+            ));
+        });
+    }
+
     pub fn flash_to_mouse(&mut self) {
         if self.is_io_busy() {
             return;
@@ -201,6 +247,9 @@ impl Em624App {
                 }
             };
 
+            #[cfg(target_os = "linux")]
+            let reset = open_mouse_reset(&api);
+
             let tx_prog = tx.clone();
             let res = dev.write_profile_with_progress(&raw_data, move |frac, msg| {
                 let _ = tx_prog.send(IoProgressMsg::Progress {
@@ -209,14 +258,18 @@ impl Em624App {
                 });
             });
 
-            match res {
-                Ok(()) => {
-                    let _ = tx.send(IoProgressMsg::FlashDone(Ok(())));
-                }
-                Err(e) => {
-                    let _ = tx.send(IoProgressMsg::FlashDone(Err(e.to_string())));
-                }
-            }
+            drop(dev);
+            let result = res.map_err(|e| format!("{e:#}")).map(|()| {
+                #[cfg(target_os = "linux")]
+                return Some(
+                    reset
+                        .and_then(crate::usb_reset::reset)
+                        .map_err(|e| format!("{e:#}")),
+                );
+                #[cfg(not(target_os = "linux"))]
+                None
+            });
+            let _ = tx.send(IoProgressMsg::FlashDone(result));
         });
     }
 
@@ -263,15 +316,6 @@ impl Em624App {
             }
         }
 
-        if self.active_tab == Tab::OfficeMode {
-            self.profile.raw[0x00a4] = 0x00;
-            self.profile.raw[0x00a8] = 0x00;
-            self.profile.raw[0x00aa] = 0x00;
-        } else {
-            self.profile.raw[0x00a4] = 0x01;
-            self.profile.raw[0x00a8] = 0x0f;
-            self.profile.raw[0x00aa] = 0x18;
-        }
         self.profile.raw[0x03f9] &= 0x7f;
 
         self.apply_live_os_mouse_settings();
@@ -334,7 +378,6 @@ impl Em624App {
         };
         self.profile.set_active_mode(new_is_gaming);
         self.sync_settings_to_profile();
-        self.profile.set_active_mode(new_is_gaming);
         self.save_to_cached_profile();
 
         self.status_message = format!("Switched to {}.", mode_name);
