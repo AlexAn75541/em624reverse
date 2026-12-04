@@ -126,7 +126,7 @@ impl Em624App {
 
                     if response.response.clicked() {
                         self.selected_slot = slot_idx;
-                        self.init_rebind_modal(slot_idx_to_button_num(slot_idx), is_gaming);
+                        self.init_rebind_modal(slot_idx, is_gaming);
                     }
 
                     ui.add_space(4.0);
@@ -152,7 +152,7 @@ impl Em624App {
                     )
                     .clicked()
                 {
-                    self.init_rebind_modal(sel_button_num, is_gaming);
+                    self.init_rebind_modal(self.selected_slot, is_gaming);
                 }
             });
 
@@ -377,7 +377,7 @@ impl Em624App {
 
         if let Some(slot) = clicked_slot {
             self.selected_slot = slot;
-            self.init_rebind_modal(slot_idx_to_button_num(slot), is_gaming);
+            self.init_rebind_modal(slot, is_gaming);
         }
     }
 }

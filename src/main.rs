@@ -7,6 +7,8 @@ pub mod i18n;
 pub mod macro_engine;
 pub mod platform;
 mod profile;
+#[cfg(target_os = "linux")]
+mod usb_reset;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -154,8 +156,13 @@ fn main() -> Result<()> {
             };
 
             let window_title = format!(
-                "E-DRA EM624 Gaming Mouse Configurator v{}",
-                env!("CARGO_PKG_VERSION")
+                "E-DRA EM624 Gaming Mouse Configurator v{}{}",
+                env!("CARGO_PKG_VERSION"),
+                if cfg!(target_os = "linux") {
+                    " — USB reset [UNFINISHED]"
+                } else {
+                    ""
+                }
             );
             let mut viewport = eframe::egui::ViewportBuilder::default()
                 .with_inner_size([880.0, 640.0])

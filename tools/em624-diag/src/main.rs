@@ -7,13 +7,13 @@ use hidapi::{DeviceInfo, HidApi, HidDevice};
 use minifb::{Key, Window, WindowOptions};
 use protocol::{
     CHIP_ID_CMD, MAGIC, PID, PROFILE_SIZE, READ_PROFILE, VID, append_chunk, diff_profiles,
-    hz_stats, inspect_summary, motion, summarize_regions,
+    hz_stats, inspect_summary, motion, simulate_side_buttons, summarize_regions,
 };
 use std::{
     error::Error,
     ffi::CString,
     fs::{self, OpenOptions},
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter, Read, Write},
     path::Path,
     time::{Duration, Instant},
 };
@@ -21,7 +21,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const WIDTH: usize = 640;
 const HEIGHT: usize = 360;
-const HELP: &str = "em624-diag [window [new.csv] | capture <seconds> <new.csv> | list | probe <new.em624> | inspect <file> | diff <a_file> <b_file> | suite [out_dir] | --help]";
+const HELP: &str = "em624-diag [window [new.csv] | capture <seconds> <new.csv> | list | probe <new.em624> | inspect <file> | simulate-buttons <file> | diff <a_file> <b_file> | suite [out_dir] | --help]";
 
 fn devices(api: &HidApi) -> impl Iterator<Item = &DeviceInfo> {
     api.device_list()
@@ -461,6 +461,14 @@ fn main() -> Result<()> {
     }
     match args.as_slice() {
         ["inspect", path] => inspect_file(path),
+        ["simulate-buttons", path] => {
+            let mut bytes = Vec::with_capacity(PROFILE_SIZE + 1);
+            fs::File::open(path)?
+                .take((PROFILE_SIZE + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            println!("{}", simulate_side_buttons(&bytes)?);
+            Ok(())
+        }
         ["diff", left, right] => diff_files(left, right),
         _ => {
             let api = HidApi::new()?;
