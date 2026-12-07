@@ -4,7 +4,9 @@ use em624_driver::debug_log;
 use em624_driver::device::{list_hid_devices, DEFAULT_PID, DEFAULT_VID};
 use em624_driver::platform;
 use em624_driver::profile::MouseProfile;
-use em624_driver::protocol::{decode_mouse_hid_report, verify_checksums, PROFILE_SIZE};
+#[cfg(any(not(windows), test))]
+use em624_driver::protocol::decode_mouse_hid_report;
+use em624_driver::protocol::{verify_checksums, PROFILE_SIZE};
 use hidapi::HidApi;
 use serde_json::{json, Value};
 use std::fs::{self, File};
