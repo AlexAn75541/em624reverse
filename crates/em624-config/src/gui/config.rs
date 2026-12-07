@@ -11,7 +11,6 @@ pub enum Tab {
     Advanced,
     LedLighting,
     MacroManager,
-    Telemetry,
     Settings,
 }
 
@@ -59,6 +58,8 @@ pub struct AppConfig {
     pub custom_font_name: Option<String>,
     #[serde(default)]
     pub free_window_resize: bool,
+    #[serde(default)]
+    pub auto_sync_led: bool,
 }
 
 impl Default for AppConfig {
@@ -74,6 +75,7 @@ impl Default for AppConfig {
             show_mode_switcher: false,
             custom_font_name: None,
             free_window_resize: false,
+            auto_sync_led: false,
         }
     }
 }
@@ -169,83 +171,94 @@ impl AppConfig {
     }
 }
 
-pub struct Icons;
-
-#[allow(dead_code)]
-impl Icons {
-    pub const GAMEPAD: &'static str = "\u{f11b}";
-    pub const BRIEFCASE: &'static str = "\u{f0b1}";
-    pub const COGS: &'static str = "\u{f085}";
-    pub const LIGHTBULB: &'static str = "\u{f0eb}";
-    pub const CODE: &'static str = "\u{f121}";
-    pub const SETTINGS: &'static str = "\u{f013}";
-    pub const DOWNLOAD: &'static str = "\u{f019}";
-    pub const UPLOAD: &'static str = "\u{f093}";
-    pub const FOLDER_OPEN: &'static str = "\u{f07c}";
-    pub const SAVE: &'static str = "\u{f0c7}";
-    pub const REFRESH: &'static str = "\u{f021}";
-    pub const CHART_BAR: &'static str = "\u{f080}";
-    pub const CHECK: &'static str = "\u{f00c}";
-    pub const TIMES: &'static str = "\u{f00d}";
-    pub const TERMINAL: &'static str = "\u{f120}";
-    pub const SEARCH: &'static str = "\u{f002}";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Gamepad,
+    Briefcase,
+    Cogs,
+    Lightbulb,
+    Code,
+    Settings,
+    Download,
+    Upload,
+    FolderOpen,
+    Save,
+    Refresh,
+    Check,
+    Times,
+    Terminal,
+    Search,
+    UsbReplug,
 }
 
-pub fn icon_label_spaced(icon: &str, text: &str, space_px: f32) -> egui::WidgetText {
+impl Icon {
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::Gamepad => "\u{f11b}",
+            Self::Briefcase => "\u{f0b1}",
+            Self::Cogs => "\u{f085}",
+            Self::Lightbulb => "\u{f0eb}",
+            Self::Code => "\u{f121}",
+            Self::Settings => "\u{f013}",
+            Self::Download => "\u{f019}",
+            Self::Upload => "\u{f093}",
+            Self::FolderOpen => "\u{f07c}",
+            Self::Save => "\u{f0c7}",
+            Self::Refresh => "\u{f021}",
+            Self::Check => "\u{f00c}",
+            Self::Times => "\u{f00d}",
+            Self::Terminal => "\u{f120}",
+            Self::Search => "\u{f002}",
+            Self::UsbReplug => "\u{f1e6}",
+        }
+    }
+
+    pub const fn gap_ratio(self) -> f32 {
+        match self {
+            Self::Code
+            | Self::Cogs
+            | Self::Gamepad
+            | Self::FolderOpen
+            | Self::Terminal
+            | Self::Briefcase
+            | Self::UsbReplug => 1.05,
+            _ => 0.72,
+        }
+    }
+}
+
+pub fn icon_text(icon: Icon, text: &str, size: f32, color: Option<Color32>) -> egui::WidgetText {
     let mut job = egui::text::LayoutJob::default();
-    job.append(
-        icon,
-        0.0,
-        egui::TextFormat {
-            font_id: egui::FontId::proportional(14.0),
-            ..Default::default()
-        },
-    );
-    job.append(
-        text,
-        space_px,
-        egui::TextFormat {
-            font_id: egui::FontId::proportional(14.0),
-            ..Default::default()
-        },
-    );
+    let icon_fmt = egui::TextFormat {
+        font_id: egui::FontId::monospace(size * 0.90),
+        color: color.unwrap_or(Color32::PLACEHOLDER),
+        ..Default::default()
+    };
+    let text_fmt = egui::TextFormat {
+        font_id: egui::FontId::proportional(size),
+        color: color.unwrap_or(Color32::PLACEHOLDER),
+        ..Default::default()
+    };
+    job.append(&format!("{} ", icon.glyph()), 0.0, icon_fmt);
+    job.append(text, (size * icon.gap_ratio()).max(10.0), text_fmt);
     egui::WidgetText::from(job)
 }
 
-pub fn icon_label(icon: &str, text: &str) -> egui::WidgetText {
-    icon_label_spaced(icon, text, 8.0)
-}
-
-pub fn icon_label_colored_spaced(
-    icon: &str,
+pub fn icon_label_sized(
+    icon: Icon,
     text: &str,
-    color: Color32,
-    space_px: f32,
+    size: f32,
+    color: Option<Color32>,
 ) -> egui::WidgetText {
-    let mut job = egui::text::LayoutJob::default();
-    job.append(
-        icon,
-        0.0,
-        egui::TextFormat {
-            font_id: egui::FontId::proportional(14.0),
-            color,
-            ..Default::default()
-        },
-    );
-    job.append(
-        text,
-        space_px,
-        egui::TextFormat {
-            font_id: egui::FontId::proportional(14.0),
-            color,
-            ..Default::default()
-        },
-    );
-    egui::WidgetText::from(job)
+    icon_text(icon, text, size, color)
 }
 
-pub fn icon_label_colored(icon: &str, text: &str, color: Color32) -> egui::WidgetText {
-    icon_label_colored_spaced(icon, text, color, 8.0)
+pub fn icon_label(icon: Icon, text: &str) -> egui::WidgetText {
+    icon_text(icon, text, 14.0, None)
+}
+
+pub fn icon_label_colored(icon: Icon, text: &str, color: Color32) -> egui::WidgetText {
+    icon_text(icon, text, 14.0, Some(color))
 }
 
 pub fn sanitize_font_filename(name: &str) -> String {
@@ -304,10 +317,6 @@ pub fn configure_fonts(ctx: &egui::Context, custom_font: Option<(&str, &[u8])>) 
 pub fn format_time_date_log() -> String {
     let now = chrono::Local::now();
     now.format("%H-%M-%S_%Y-%m-%d.log").to_string()
-}
-
-pub fn chrono_or_simple_time() -> String {
-    em624_driver::platform::simple_time_hms()
 }
 
 pub fn trim_working_set() {

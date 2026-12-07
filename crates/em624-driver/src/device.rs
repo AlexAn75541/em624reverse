@@ -1,3 +1,4 @@
+use crate::debug_log;
 use crate::protocol::{
     build_register_write_3b, COMMIT_0E_CMD, LED_COMMIT_CMD, PROFILE_SIZE as PROTO_PROFILE_SIZE,
 };
@@ -69,8 +70,24 @@ pub struct Em624Device {
 impl Em624Device {
     pub fn open_auto(api: &HidApi) -> Result<Self> {
         let matching = Self::find_candidate(api)?;
+        debug_log::log(
+            "HID_OPEN",
+            &format!(
+                "open_auto vid=0x{:04x} pid=0x{:04x} if={} usage={:04x}:{:04x} path={}",
+                matching.vendor_id(),
+                matching.product_id(),
+                matching.interface_number(),
+                matching.usage_page(),
+                matching.usage(),
+                matching.path().to_string_lossy()
+            ),
+        );
         let device = matching
             .open_device(api)
+            .map_err(|e| {
+                debug_log::log("HID_ERR", &format!("open_auto open_device failed: {e}"));
+                e
+            })
             .context("Failed to open HID device handle (check permissions / udev rules)")?;
 
         Ok(Self {
@@ -101,7 +118,25 @@ impl Em624Device {
             vid, pid
         ))?;
 
-        let device = info.open_device(api).context("Failed to open HID device")?;
+        debug_log::log(
+            "HID_OPEN",
+            &format!(
+                "open_vid_pid vid=0x{:04x} pid=0x{:04x} if={} usage={:04x}:{:04x} path={}",
+                vid,
+                pid,
+                info.interface_number(),
+                info.usage_page(),
+                info.usage(),
+                info.path().to_string_lossy()
+            ),
+        );
+        let device = info
+            .open_device(api)
+            .map_err(|e| {
+                debug_log::log("HID_ERR", &format!("open_vid_pid open_device failed: {e}"));
+                e
+            })
+            .context("Failed to open HID device")?;
         Ok(Self { device, vid, pid })
     }
 
@@ -128,17 +163,47 @@ impl Em624Device {
     }
 
     pub fn send_feature_report(&self, report: &[u8]) -> Result<()> {
+        debug_log::trace(
+            "HID_TX",
+            &format!("len={} [{}]", report.len(), debug_log::hex(report)),
+        );
         self.device
             .send_feature_report(report)
+            .map_err(|e| {
+                debug_log::log(
+                    "HID_ERR",
+                    &format!(
+                        "send_feature_report [{}] failed: {e}",
+                        debug_log::hex(report)
+                    ),
+                );
+                e
+            })
             .context("Failed to send HID feature report to mouse")?;
         Ok(())
     }
 
     pub fn get_feature_report(&self, buf: &mut [u8]) -> Result<usize> {
+        let req_id = buf.first().copied().unwrap_or(0);
         let len = self
             .device
             .get_feature_report(buf)
+            .map_err(|e| {
+                debug_log::log(
+                    "HID_ERR",
+                    &format!("get_feature_report(id=0x{req_id:02X}) failed: {e}"),
+                );
+                e
+            })
             .context("Failed to read HID feature report from mouse")?;
+        debug_log::trace(
+            "HID_RX",
+            &format!(
+                "len={} [{}]",
+                len,
+                debug_log::hex(&buf[..len.min(buf.len())])
+            ),
+        );
         Ok(len)
     }
 
@@ -184,6 +249,14 @@ impl Em624Device {
 
     /// Write a block of registers (3 bytes per packet) using Opcode 0x40 0x05 (`FUN_005b8304`).
     pub fn write_registers_3b(&self, start_addr: u16, slice: &[u8]) -> Result<()> {
+        debug_log::log(
+            "HID_REG_W",
+            &format!(
+                "write_registers_3b start=0x{start_addr:04X} len={} data=[{}]",
+                slice.len(),
+                debug_log::hex(slice)
+            ),
+        );
         for (idx, chunk) in slice.chunks(3).enumerate() {
             let addr = start_addr + (idx as u16) * 3;
             let cmd = build_register_write_3b(addr, chunk)?;
@@ -207,6 +280,13 @@ impl Em624Device {
     /// Trigger MCU scan-matrix reload toggle observed in `em624-stock-apply.pcapng` frames 47..50
     /// and `0x0055b955..0x0055b982`: `0x00A4 <- 0x0F -> <active_mode>`.
     pub fn trigger_mode_reload(&self, mode_byte: u8) -> Result<()> {
+        debug_log::log(
+            "HID_MODE_RELOAD",
+            &format!(
+                "trigger_mode_reload 0x00A4 <- 0x0F -> 0x{:02X}",
+                mode_byte & 0x0f
+            ),
+        );
         self.write_register_1b(0x00a4, 0x0f)
             .context("Failed to send 0x00A4=0x0F reload pulse")?;
         sleep(Duration::from_millis(40));
@@ -229,6 +309,7 @@ impl Em624Device {
     /// Send exact LED footer commit command (`0x00572490` via `0x005b7e18`):
     /// `[0x40, 0x01, 0x07, 0xB4, 0x30, 0x00, 0x00, 0x00]`.
     pub fn send_led_commit(&self) -> Result<()> {
+        debug_log::log("HID_LED_COMMIT", "sending 40 01 07 B4 30 00 00 00");
         self.send_feature_report(&LED_COMMIT_CMD)
             .context("Failed to send LED commit command (0x40 0x01 0x07 0xB4 0x30)")?;
         sleep(Duration::from_millis(12));
@@ -237,6 +318,7 @@ impl Em624Device {
 
     /// Send stock post-stream commit report (`0x0055c784`): `[0x40, 0x0E, 0, 0, 0, 0, 0, 0]`.
     pub fn send_commit_0e(&self) -> Result<()> {
+        debug_log::log("HID_COMMIT_0E", "sending 40 0E 00 00 00 00 00 00");
         self.send_feature_report(&COMMIT_0E_CMD)
             .context("Failed to send 0x40 0x0E commit report")?;
         sleep(Duration::from_millis(12));
@@ -246,6 +328,10 @@ impl Em624Device {
     /// Write a variable-length memory region using Opcode 0x40 0x07 + 7-byte 0x41 chunks (`FUN_005b888c`).
     pub fn write_chunked_region(&self, start_addr: u16, slice: &[u8]) -> Result<()> {
         let len = slice.len() as u16;
+        debug_log::log(
+            "HID_CHUNK_W",
+            &format!("write_chunked_region addr=0x{start_addr:04X} len={len}"),
+        );
         let start_cmd = [
             REPORT_ID_CMD,
             CMD_START_WRITE, // 0x07
@@ -292,6 +378,23 @@ impl Em624Device {
                 data.len()
             );
         }
+        debug_log::log(
+            "HID_FLASH",
+            &format!(
+                "write_profile_with_progress start: 0x0004=0x{:02X} 0x0006=0x{:02X} 0x00A4=0x{:02X} 0x00A5=0x{:02X} 0x00A6=0x{:02X} 0x00A7=0x{:02X} chks=[{:02X},{:02X},{:02X},{:02X},{:02X}]",
+                data[0x0004],
+                data[0x0006],
+                data[0x00a4],
+                data[0x00a5],
+                data[0x00a6],
+                data[0x00a7],
+                data[0x00a3],
+                data[0x00bf],
+                data[0x00f0],
+                data[0x0121],
+                data[0x03ff],
+            ),
+        );
 
         // 1. Write Sector 0 (0x0000..0x00A3, 164 bytes) via 0x40 0x05
         let s0_chunks: Vec<&[u8]> = data[0x0000..0x00a4].chunks(3).collect();
@@ -344,6 +447,7 @@ impl Em624Device {
 
         sleep(Duration::from_millis(50));
         on_progress(1.0, "Flash Complete.");
+        debug_log::log("HID_FLASH", "write_profile_with_progress completed");
         Ok(())
     }
 
@@ -360,6 +464,16 @@ impl Em624Device {
                 data.len()
             );
         }
+        debug_log::log(
+            "HID_LED_SYNC",
+            &format!(
+                "sync_led_lighting 0x0038=0x{:02X} 0x00A5=0x{:02X} 0x00A7=0x{:02X} footer=[{}]",
+                data[0x0038],
+                data[0x00a5],
+                data[0x00a7],
+                debug_log::hex(&data[0x03f8..0x0400]),
+            ),
+        );
 
         // 1. Write 0x0036..0x004D (LED speed 0x0038 + 3-byte RGB colors 0x0039..0x004D)
         self.write_registers_3b(0x0036, &data[0x0036..0x004e])
@@ -386,6 +500,10 @@ impl Em624Device {
     where
         F: FnMut(f32, &str),
     {
+        debug_log::log(
+            "HID_READ",
+            "read_profile_with_progress start (0x40 0x09 2048B)",
+        );
         on_progress(0.02, "Requesting EEPROM read (0x40 0x09)...");
         let read_cmd = [REPORT_ID_CMD, CMD_READ, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00];
         self.send_feature_report(&read_cmd)
@@ -419,6 +537,14 @@ impl Em624Device {
         }
 
         on_progress(1.0, "Read Complete.");
+        debug_log::log(
+            "HID_READ",
+            &format!(
+                "read_profile_with_progress done len={} magic=[{}]",
+                profile_data.len(),
+                debug_log::hex(&profile_data[..4])
+            ),
+        );
         Ok(profile_data)
     }
 
@@ -427,6 +553,10 @@ impl Em624Device {
         if len == 0 {
             return Ok(Vec::new());
         }
+        debug_log::log(
+            "HID_REG_R",
+            &format!("read_registers offset=0x{offset:04X} len={len}"),
+        );
         let read_cmd = [
             REPORT_ID_CMD,
             CMD_READ,
@@ -475,6 +605,7 @@ impl Em624Device {
 
     /// Query the 3-byte hardware chip ID via `0x40 0x0D` followed immediately by `GetFeature(0x41)`.
     pub fn read_chip_id(&self) -> Result<[u8; 8]> {
+        debug_log::log("HID_CHIP_ID", "querying chip ID (0x40 0x0D)");
         let mut cmd = [0u8; 8];
         cmd[0] = REPORT_ID_CMD;
         cmd[1] = CMD_APPLY_SETTINGS; // 0x0D
@@ -486,6 +617,10 @@ impl Em624Device {
         self.get_feature_report(&mut resp)
             .context("Failed to drain Chip ID response (0x41)")?;
         sleep(Duration::from_millis(15));
+        debug_log::log(
+            "HID_CHIP_ID",
+            &format!("response=[{}]", debug_log::hex(&resp)),
+        );
         Ok(resp)
     }
 }

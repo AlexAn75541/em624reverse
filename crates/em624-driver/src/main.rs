@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use em624_driver::client::DriverClient;
+use em624_driver::debug_log;
 use em624_driver::ipc::{default_ipc_endpoint, serve_ipc};
 use std::path::PathBuf;
 
@@ -8,6 +9,9 @@ use std::path::PathBuf;
 #[command(name = "em624-driver")]
 #[command(about = "E-DRA EM624 Hardware Driver Daemon (USB HID + OS Local IPC)", long_about = None)]
 struct DriverCli {
+    /// Enable verbose debug logging to em624/.logs/debug.log and stderr
+    #[arg(short, long, global = true)]
+    verbose: bool,
     #[command(subcommand)]
     command: Option<DriverCommands>,
 }
@@ -31,6 +35,11 @@ enum DriverCommands {
 
 fn main() -> Result<()> {
     let cli = DriverCli::parse();
+    debug_log::init(
+        Some(PathBuf::from("em624/.logs/debug.log")),
+        cli.verbose,
+        cli.verbose,
+    );
     match cli.command {
         None | Some(DriverCommands::Serve { socket: None }) => {
             let endpoint = default_ipc_endpoint();

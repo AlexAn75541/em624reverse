@@ -1,8 +1,10 @@
 use super::{resolve_cli_executable, simple_time_hms, DeviceStatus, OsMouseSettings};
+use crate::debug_log;
 use crate::device::Em624Device;
 use crate::protocol::decode_mouse_hid_report;
-use anyhow::Result;
+use anyhow::{bail, Result};
 use hidapi::HidApi;
+use std::process::Command;
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::Duration;
@@ -67,18 +69,129 @@ pub fn set_console_title(title: &str) {
     let _ = std::io::Write::flush(&mut std::io::stdout());
 }
 
+fn has_cmd(bin: &str) -> bool {
+    Command::new("which")
+        .arg(bin)
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn gnome_schema_present() -> bool {
+    has_cmd("gsettings")
+        && Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.peripherals.mouse", "speed"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+}
+
+pub fn os_mouse_backend_status() -> &'static str {
+    if gnome_schema_present() {
+        "Linux GNOME gsettings (speed + accel-profile)"
+    } else if std::env::var_os("DISPLAY").is_some() && has_cmd("xset") {
+        "Linux X11 xset (acceleration only)"
+    } else {
+        "Linux: OS pointer speed unavailable in this session (hardware DPI works)"
+    }
+}
+
 pub fn get_os_mouse_settings() -> OsMouseSettings {
-    OsMouseSettings {
+    let mut settings = OsMouseSettings {
         pointer_speed: 10,
         enhance_precision: true,
         double_click_speed: 500,
         rolling_speed: 3,
         scroll_one_screen: false,
+    };
+
+    if let Ok(out) = Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.peripherals.mouse", "speed"])
+        .output()
+    {
+        if out.status.success() {
+            if let Ok(v) = String::from_utf8_lossy(&out.stdout).trim().parse::<f64>() {
+                // Map -1.0..=1.0 -> Windows-like 1..=20
+                settings.pointer_speed = ((v.clamp(-1.0, 1.0) + 1.0) * 9.5 + 1.0).round() as u32;
+            }
+        }
     }
+    if let Ok(out) = Command::new("gsettings")
+        .args([
+            "get",
+            "org.gnome.desktop.peripherals.mouse",
+            "accel-profile",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            settings.enhance_precision = !text.contains("flat");
+        }
+    }
+    debug_log::trace(
+        "OS_MOUSE",
+        &format!("linux get_os_mouse_settings={settings:?}"),
+    );
+    settings
 }
 
-pub fn apply_os_mouse_settings(_settings: &OsMouseSettings) -> Result<()> {
-    Ok(())
+pub fn apply_os_mouse_settings(settings: &OsMouseSettings) -> Result<()> {
+    debug_log::log(
+        "OS_MOUSE",
+        &format!("linux apply_os_mouse_settings={settings:?}"),
+    );
+    if gnome_schema_present() {
+        let gnome_speed = ((settings.pointer_speed.clamp(1, 20) as f64 - 1.0) / 9.5) - 1.0;
+        let profile = if settings.enhance_precision {
+            "default"
+        } else {
+            "flat"
+        };
+        let s1 = Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.desktop.peripherals.mouse",
+                "speed",
+                &format!("{gnome_speed:.2}"),
+            ])
+            .status()?;
+        let s2 = Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.desktop.peripherals.mouse",
+                "accel-profile",
+                profile,
+            ])
+            .status()?;
+        if s1.success() && s2.success() {
+            debug_log::log(
+                "OS_MOUSE",
+                &format!("applied via gsettings speed={gnome_speed:.2} accel-profile={profile}"),
+            );
+            return Ok(());
+        }
+    }
+
+    if std::env::var_os("DISPLAY").is_some() && has_cmd("xset") {
+        let thresh = if settings.enhance_precision { "4" } else { "0" };
+        let ratio = if settings.enhance_precision {
+            format!("{}/10", settings.pointer_speed.clamp(1, 20))
+        } else {
+            "1/1".to_string()
+        };
+        let st = Command::new("xset").args(["m", &ratio, thresh]).status()?;
+        if st.success() {
+            debug_log::log("OS_MOUSE", &format!("applied via xset m {ratio} {thresh}"));
+            return Ok(());
+        }
+    }
+
+    debug_log::log(
+        "OS_MOUSE",
+        "no writable Linux desktop pointer backend (gsettings/xset); settings not applied to OS",
+    );
+    bail!(
+        "OS pointer speed requires Windows, X11 (xset), or GNOME (gsettings); hardware DPI still works via EEPROM"
+    )
 }
 
 pub fn start_device_monitor() -> Receiver<DeviceStatus> {

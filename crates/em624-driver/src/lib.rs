@@ -1,9 +1,9 @@
 pub mod client;
+pub mod debug_log;
 pub mod device;
 pub mod ipc;
 pub mod macro_engine;
 pub mod platform;
 pub mod profile;
 pub mod protocol;
-#[cfg(target_os = "linux")]
 pub mod usb_reset;

@@ -1,66 +1,46 @@
-# TODO.md — E-DRA EM624 Mouse Reverse Engineering Backlog & Implementation Status
+# TODO.md — E-DRA EM624 Reverse Engineering Backlog & Honest Status
 
-This document tracks all hardware capabilities, firmware registers, and driver features. Any feature that is partially implemented, not 100% verified on hardware, or flagged as experimental is cataloged below along with its reverse-engineered technical specification and definitive solution.
-
----
-
-## Hardware Test Results Ledger (Physical E-DRA EM624 Hardware — Tested March 2025)
-
-| Subsystem / Feature | Hardware Test Result | Current Status | Notes & Diagnostic Findings |
-|---|---|---|---|
-| **App Settings: Quick Access Folders** | **PASSED (100%)** | Active & Shipped | Native OS file explorer successfully opens App folder, Data folder, and Cache folder. |
-| **Cloud Typography: Random Batch & Variants** | **PASSED (100%)** | Active & Shipped | Fetches 10 random fonts from catalog, "+ See More" appends 10 more, dynamic variant query populates and downloads exact weights. |
-| **Optical Sensor Orientation & DSP Axis** | **PASSED (100%)** | Active & Shipped | Strictly locked to `0x0006 = 0x7F` (180° PCB mounting). Eliminates inverted cursor tracking. |
-| **DPI Resolution Stages & Calibration** | **PASSED (100%)** | Active & Shipped | Discrete 14-step table (200..10,000 DPI) and stage colors successfully write to EEPROM. |
-| **OS-Level Pointer Dynamics** | **PASSED (100%)** | Active & Shipped | Win32 `SystemParametersInfoW` pointer speed, enhance precision, double click, and rolling speed work in real-time. |
-| **3. LED Backlight & Lighting Effects** | **Ghidra-Verified & Live-Flashed** | **[UNFINISHED - Awaiting Visual Verification]** | `RGBImgMode_OnClick` (`0x00589784`) & `cb_MCULEDNumChange` (`0x00571424`) prove `0x00A5 = 0x81..0x86` (bit 7=0 for OFF), LED speed step at **`0x0038`** (`[0x0A, 0x28, 0x46, 0x64, 0x82, 0xA0, 0xBE, 0xDC]`), and 3-byte `[R,G,B]` stage colors at **`0x0039..0x004A`**. Badged `[UNFINISHED]` per user instruction. |
-| **4. Button Remap & Flash** | **Ghidra-Verified & Live-Flashed** | Ready for Hardware Verification | `DefaultParameterConfirm1` (`0x0059bdf8`) & `Key_AssemblyClick` (`0x005828b0`) prove keyboard remap is `[0x02, mod, hid_usage, vk_code]`, media is 16-bit LE `[0x03, lsb, msb, 0x00]`, and requires `0x40 0x05` Mode Toggle (`0x00A4 <- 0x0F -> 0x01/0x00`) to reload scan matrix. |
-| **5. Advanced Tab: Polling Rate** | **Ghidra-Verified & Live-Flashed** | Ready for Hardware Verification | `cb_RepRateChange` (`0x0056d860`) & `ReportRate_OnClick` (`0x00589084`) prove `0x0004` bits 5..4 is Polling Rate (`0xCF`=125Hz, `0xDF`=250Hz, `0xEF`=500Hz, `0xFF`=1000Hz) written via `0x40 0x05`. Removed `raw[0x0004] &= 0xDF` bug that forced 250 Hz on every flash. |
+This file tracks verified hardware functionality alongside incomplete or unverified ported stock-EXE subsystems. No subsystem is marked hardware-verified until confirmed by captured raw packets, readback diffs, and physical observation on the mouse.
 
 ---
 
-## Detailed Root-Cause Assertions & Ghidra Decompilation Proof
+## Architecture & Tooling Status
 
-### 1. Verify Profile Persistence — [UNFINISHED]
-- The [stock full-profile branch](docs/manual/protocol.md#stock-and-rust-write-paths) at `0x005a02e0` calls `0x005b888c` for one 2048-byte stream, then sends `0x0E` through `0x0055c744`. `0x005b7c8c` is not the recovered writer entry.
-- Rust uses direct writes and segmented streams instead. Whether either path persists across power loss remains unverified. Save a baseline readback to a temporary path before any controlled write/readback/power-cycle comparison.
-
-### Item 3: LED Backlight & Lighting Effects — [STATUS: UNFINISHED - AWAITING VISUAL VERIFICATION]
-- **Assertions (Why Previous LED Code Failed)**:
-  1. **Wrong LED Speed Offset (`0x0007` vs `0x0038`)**: Previous code wrote `1..5` to `0x0007`, which is the hardware fuse register (`0x7F` in all 6 original EM624 `.bin` files: `LEDCtrl0/1`, `LEDModeFuse`, `SensorSleep`, `LEDPower` at `0x0056e1d8..0x0056e4ec`). `cb_MCULEDNumChange` (`0x00571424`) and `slider_MCULEDStepMouseUp` (`0x005b1114`) write LED speed (`[0x0A, 0x28, 0x46, 0x64, 0x82, 0xA0, 0xBE, 0xDC]`) to **Offset `0x0038`**.
-  2. **Wrong Stage RGB Color Offset & Stride (`0x003C` 4-byte vs `0x0039` 3-byte)**: Previous code wrote 4-byte `[R, G, B, 0x00]` colors at `0x003C + i*4`, zeroing Stage 1's RGB bytes at `0x0039..0x003B` and shifting Stages 2..6 channels. `lbl_DPI1ColClick` (`0x00587fa4`) and all 6 original `.bin` files prove Stage 1..6 colors are **3-byte `[R, G, B]`** starting at **`0x0039`** (`0x0039..0x004A`, with Color 7 at `0x004B..0x004D`).
-  3. **Hardware Fuse `0x0008` Corrupted by Brightness**: Byte `0x0008` (`0xAF` in all 6 original `.bin` files) is `EFTrelyNAK / EFTreplug / KeepProfileInfo / ProfileLEDFlash` (`0x0056e558..0x0056e69c`), not LED brightness.
-  4. **LED Effect Mode (`0x00A5`)**: `RGBImgMode_OnClick` (`0x00589784`) writes `0x81..0x86` for Modes 0..5, and clears bit 7 (`raw[0x00A5] & 0x7F`) for LED OFF.
-- **Action Taken**:
-  - Updated `src/profile.rs` to read/write 3-byte RGB colors at `0x0039..0x004A`, LED speed at `0x0038`, LED mode at `0x00A5`, and lock hardware fuses `0x0005=0x0F`, `0x0006=0x7F`, `0x0007=0x7F`, `0x0008=0xAF`.
-  - Kept LED tab badged `[UNFINISHED]` per user instruction.
+| Component / Area | Current Status | Notes |
+|---|---|---|
+| **3-Binary Workspace (`em624-driver`, `em624-cli`, `em624-config`)** | **Completed & Shipped** | Cleanly separated over OS local IPC (Unix domain socket / Windows named pipe) with direct-USB fallback and zero web protocols. |
+| **Release CI & Distribution Zip** | **Completed & Shipped** | Builds `linux-x64`, `windows-x64`, `windows-arm64`; archives contain only the 3 binaries + `LICENSE`. |
+| **Deep CLI Telemetry (`em624-cli telemetry`)** | **Implemented** | Moved out of GUI into CLI: system/HID/IPC/EEPROM audit + raw HID frames & converted Hz/jitter/hold/CPS/chatter analytics + JSON/CSV export. |
+| **Verbose Debug Logger (`debug_log`)** | **Implemented** | Timestamped `[HH:MM:SS.mmm] [TID] [TAG]` logs across UI, profile mutations, 5-sector checksums, IPC, USB replug, and `0x40`/`0x41` HID TX/RX in `em624/.logs/debug.log`. |
+| **GUI Layout & Safety** | **Updated** | Telemetry tab removed, DSP Matrix card removed, Settings Check Connection pill removed, LED auto-sync opt-in (default `false`), `[UNFINISHED]` badges restored on unverified features. |
+| **EEPROM Checksums & 2048B Codec** | **Verified on Reference `.bin`s** | `(sum ^ 0x5A) & 0xFF` across all 5 sectors matches all 6 authentic `.bin` files. |
+| **USB Soft-Replug (`reset-usb` / `Replug USB`)** | **Implemented (Needs Win/Linux Hardware Run)** | Linux `usbfs` `USBDEVFS_RESET` + Windows `cfgmgr32` PnP disable/enable on composite parent node. |
 
 ---
 
-### Item 4: Button Remapping & Flash — [STATUS: RESOLVED & LIVE-FLASHED ON BRANCH feature/hardware-safe-flash]
-- **Assertions (Why Previous Button Remap Failed)**:
-  1. **Keyboard Binding (`Type 0x02`) Used Windows VK Code Instead of USB HID Usage ID**: `Key_AssemblyClick` (`0x005828b0`) translates Windows VK codes through `DAT_005c7018` into `[0x02, mod_mask, hid_usage_id, vk_code]`. Previous code wrote `[0x02, mod_mask, vk_code, 0x00]`, causing the MCU to emit wrong USB HID keycodes (e.g. `'Q'` VK `0x51` -> HID Down Arrow; `'Space'` VK `0x20` -> HID `'3'`).
-  2. **Media Key Binding (`Type 0x03`) Shifted 16-bit Consumer Usage by 8 Bits**: `Key_MediaClick` (`0x005814b0`) writes `[0x03, usage_lsb, usage_msb, 0x00]`. Previous code wrote `[0x03, 0x00, code, 0x00]`.
-  3. **Missing `0x00A4` Mode Reload Toggle**: Added `40 05 A4 00 01 00 0F 00` -> `40 05 A4 00 01 00 <mode> 00` at the end of `write_profile` matching `DefaultParameterConfirm1` (`0x0059c103`).
+## Ported Stock-EXE Subsystems Needing Live Physical Hardware Verification
 
----
+1. **Key Bindings (`[UNFINISHED]`)**
+   - **Fixed autonomously**: Per-mode table writes (`set_mode_button_binding` writes only Office `0x00C0` or Gaming `0x00F1` unless sync-both is checked); stopped clobbering Type `0x02` byte `[3]` with VK codes (stock `.bin`s keep `byte[3] = 0x00`); aligned Type `0x03` consumer codes with `[0x03, hi, lo, 0x00]`.
+   - **Still needs physical verification**: Confirm whether live Gaming/Office bindings trigger reliably after `Flash to Mouse` and/or `Replug USB`, and verify slot numbering (`1, 4, 7, 2, 5, 9, 8`) for every physical switch using `em624-cli listen` or `em624-cli telemetry`.
 
-### Item 5: Advanced Tab (Polling Rate & Fire Key) — [STATUS: POLLING RATE RESOLVED & LIVE-FLASHED, FIRE KEY UNFINISHED]
-- **Assertions (Why Previous Polling Rate Failed)**:
-  1. **`0x0004` Clobbered to 250 Hz (`0xDF`) on Every Flash**: `cb_RepRateChange` (`0x0056d860`) and `ReportRate_OnClick` (`0x00589084`) prove `0x0004` bits 5..4 is Polling Rate (`0xCF`=125Hz, `0xDF`=250Hz, `0xEF`=500Hz, `0xFF`=1000Hz). Previous `sanitize_buttons` and `apply_safe_profile` executed `raw[0x0004] &= 0xDF`, forcing 250 Hz on every flash!
-  2. **Direct Register Write Required**: `0x0004` is in Sector 0 (`0x0000..0x00A3`) and must be written via `0x40 0x05` together with Sector 0 checksum `0x00A3`.
-- **Action Taken**:
-  - Removed `&= 0xDF` mask from `apply_safe_profile` and `sanitize_buttons`.
-  - Verified live 1000 Hz (`0x0004 = 0xFF`) write and readback on the plugged-in mouse on Windows host.
+2. **LED Lighting & Sync (`[UNFINISHED]`)**
+   - **Fixed autonomously**: Disabled unwanted auto-flash by default (`auto_sync_led = false` toggle in App Settings); stopped masking `0x03F9 &= 0x7F`; kept CV-mapped zones from `assets/damouse.png`.
+   - **Still needs physical verification**: Capture stock `EM624 Mouse.exe` readbacks (`em624-cli diag probe`) after changing each LED mode (0..6), speed (1..8), and brightness (Full vs Half) to verify whether `0x00A7`, `0x0038`, `0x00A5`, or `0x03F8..0x03FD` differ from physical MCU behavior.
 
----
+3. **USB Polling Rate (`[UNFINISHED]`)**
+   - **Fixed autonomously**: Stopped writing unverified `0x00AC` bits (authentic stock `.bin` files keep `0x00AC = 0x00`), keeping `0x0004` bits 5..4 (`125..1000 Hz`).
+   - **Still needs physical verification**: Why changing polling rate felt like a placebo — test whether the MCU requires `0x40 0x0E` (`em624-cli diag test-commit0e`), a USB soft-replug (`em624-cli reset-usb`), or another EEPROM register to actually change USB host `bInterval` (verify real measured Hz via `em624-cli telemetry --seconds 5`).
 
-## Verified Working Subsystems (Keep Untouched)
-1. **Flash Pipeline (`MemoToDataBuf_OnClick` + `DefaultParameterConfirm1`)**: `0x40 0x05` for Sectors 0 & 1 (`0x0000..0x00BF`), `0x40 0x07` + `0x41` chunks for `>= 0x00C0`, commit header `40 07 B4 00 30 00 01 00`, and `0x00A4` / `0x00A6` reload toggles.
-2. **Active Profile Dump**: Opcode `0x40 0x09` + 293 chunks reads active 2048-byte EEPROM dump cleanly.
-3. **Optical Sensor & Hardware Fuse Safeguard**: `0x0005 = 0x0F`, `0x0006 = 0x7F` (180° PCB orientation), `0x0007 = 0x7F`, `0x0008 = 0xAF`.
-4. **All 5 Checksum Formulas**: `(sum ^ 0x5a) & 0xff` across Sectors 0, 1, 2, 3, Footer.
-5. **DPI Resolution Table**: Calibrated 14 steps (200..10,000 DPI).
-6. **Cloud Typography**: Google Fonts + Fontshare dynamic fetching, 10-batch randomizer, "+ See More", and variant selector.
-7. **Quick Access Folders**: Native OS file manager launcher for App, Data, and Cache folders.
-8. **Memory Budget**: Sub-10MB working set via `HeapCompact` + `K32EmptyWorkingSet` + `malloc_trim`.
+4. **Fire Key & Auxiliary Bytecode (`[UNFINISHED]`)**
+   - **Current state**: Writes `0x0124..0x012C` burst count/interval per Mode 1..3.
+   - **Still needs physical verification**: Capture stock `EM624 Mouse.exe` before/after changing Fire Key settings (inspect `0x0122..0x012D` and `0x0130..0x01D7` via `em624-cli diag diff`) to confirm exact burst bytecode generation.
+
+5. **OS Pointer & Wheel Speed**
+   - **Fixed autonomously**: Windows EPP `[6, 10, 1]` vs `[0, 0, 0]` + error checking in `windows.rs`; real `gsettings` / `xset` handling + honest backend status reporting in `linux.rs` (stopped flashing OS settings as a side effect of `Flash to Mouse`).
+   - **Still needs physical verification**: Test sliders 1..11, EPP checkbox, double-click speed, and scroll lines on Windows 11 physical session.
+
+6. **Remaining Hardware Research**
+   - EEPROM persistence across hard power-off vs `0x40 0x0E` commit command (`em624-cli diag test-commit0e` + USBPcap compare).
+   - Lift-Off Distance (LOD) and hardware angle-snapping registers on SPCP6662 (verify if supported in silicon/EXE at all).
+   - Linux desktop AppImage packaging (optional).

@@ -11,13 +11,9 @@ pub type FlashResult = Result<(&'static str, Option<Result<(), String>>), String
 
 #[allow(dead_code)]
 pub enum IoProgressMsg {
-    Progress {
-        fraction: f32,
-        message: String,
-    },
+    Progress { fraction: f32, message: String },
     ReadDone(Result<(String, Vec<u8>), String>),
     FlashDone(FlashResult),
-    #[cfg(target_os = "linux")]
     ResetDone(Result<&'static str, String>),
     LedSyncDone(Result<&'static str, String>),
     ModeSwitchDone(Result<&'static str, String>),
@@ -89,13 +85,18 @@ impl Em624App {
                         ctx.request_repaint();
                         break;
                     }
-                    #[cfg(target_os = "linux")]
                     IoProgressMsg::ResetDone(res) => {
+                        let ok = res.is_ok();
                         self.status_message = match res {
-                            Ok(transport) => format!("EM624 USB reset completed via {transport}."),
-                            Err(e) => format!("EM624 USB reset failed: {e}"),
+                            Ok(transport) => {
+                                format!("EM624 USB soft-replug completed via {transport}.")
+                            }
+                            Err(e) => format!("EM624 USB replug failed: {e}"),
                         };
                         finished = true;
+                        if ok {
+                            self.check_connection();
+                        }
                         ctx.request_repaint();
                         break;
                     }
@@ -175,14 +176,14 @@ impl Em624App {
         });
     }
 
-    #[cfg(target_os = "linux")]
     pub fn reset_mouse_usb(&mut self) {
         if self.is_io_busy() {
             return;
         }
         let (tx, rx) = mpsc::channel();
         self.io_rx = Some(rx);
-        self.status_message = "Resetting EM624 USB connection...".to_string();
+        self.status_message = "Soft-unplugging & replugging EM624 USB device...".to_string();
+        self.log_debug("[USB_REPLUG_BG] Starting non-blocking USB soft-replug...");
         thread::spawn(move || {
             let client = DriverClient::default();
             let res = client.reset_usb().map_err(|e| format!("{e:#}"));
@@ -305,10 +306,8 @@ impl Em624App {
             }
         }
 
-        self.profile.raw[0x03f9] &= 0x7f;
-
-        self.apply_live_os_mouse_settings();
         self.profile.recalculate_checksums();
+        self.log_debug("[PROFILE_SYNC] Synchronized Fire Key, Stage-6 clamp, and 5 checksums");
     }
 
     pub fn apply_live_os_mouse_settings(&mut self) {
@@ -392,11 +391,26 @@ impl Em624App {
         });
     }
 
-    /// Queue a debounced LED sync request (debounced 250ms in `update`).
+    /// Stages LED changes locally; only queues hardware LED sync if `config.auto_sync_led` is true.
     pub fn sync_led_and_forward(&mut self, desc: &str) {
         self.profile.recalculate_checksums();
         self.save_to_cached_profile();
-        self.pending_led_sync = Some((std::time::Instant::now(), desc.to_string()));
+        if self.config.auto_sync_led {
+            self.log_debug(&format!("[LED_QUEUE] queuing auto-sync for: {desc}"));
+            self.pending_led_sync = Some((std::time::Instant::now(), desc.to_string()));
+        } else {
+            self.pending_led_sync = None;
+            self.status_message = format!(
+                "LED '{desc}' staged locally (Auto-Sync OFF). Click 'Flash to Mouse' or Force Resync in App Settings."
+            );
+            self.log_debug(&format!("[LED_STAGED] {desc} (auto_sync_led=false)"));
+        }
+    }
+
+    /// Manually force-dispatches hardware LED sync regardless of `auto_sync_led`.
+    pub fn force_sync_led_now(&mut self, desc: &str) {
+        self.pending_led_sync = None;
+        self.dispatch_led_sync(desc);
     }
 
     /// Dispatches serialized LED sync through the background IO channel.

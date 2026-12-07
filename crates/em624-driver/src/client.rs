@@ -1,3 +1,4 @@
+use crate::debug_log;
 use crate::device::{Em624Device, HidDeviceSummary};
 use crate::ipc::{
     default_ipc_endpoint, execute_direct_request, send_ipc_request, DriverStatusInfo, IpcRequest,
@@ -41,16 +42,30 @@ impl DriverClient {
     pub fn call(&self, req: IpcRequest) -> Result<(&'static str, IpcResponse)> {
         if !self.force_direct {
             match send_ipc_request(&self.socket_path, &req) {
-                Ok(resp) => return Ok(("IPC", resp)),
+                Ok(resp) => {
+                    debug_log::trace(
+                        "IPC_TX",
+                        &format!("served via IPC ({})", self.socket_path.display()),
+                    );
+                    return Ok(("IPC", resp));
+                }
                 Err(err) if self.force_ipc => {
+                    debug_log::log("IPC_ERR", &format!("forced IPC unreachable: {err}"));
                     bail!(
                         "Failed to reach em624-driver IPC at {}: {}",
                         self.socket_path.display(),
                         err
                     );
                 }
-                Err(_) => {}
+                Err(err) => {
+                    debug_log::trace(
+                        "IPC_FALLBACK",
+                        &format!("IPC unavailable ({err}), using direct USB"),
+                    );
+                }
             }
+        } else {
+            debug_log::trace("IPC_SKIP", "force_direct=true, using direct USB");
         }
         Ok(("USB", execute_direct_request(req)))
     }

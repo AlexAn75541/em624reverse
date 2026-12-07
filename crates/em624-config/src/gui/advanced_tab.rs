@@ -7,26 +7,63 @@ impl Em624App {
     pub fn render_advanced_tab(&mut self, ui: &mut egui::Ui) {
         let pal = self.palette();
         let lang = self.config.language;
-        ui.add_space(4.0);
-        ui.heading(Strings::tab_advanced(lang));
-        ui.label(
-            egui::RichText::new(
-                "Configure DPI stages, Fire Key, pointer speeds, and USB polling rate:",
-            )
-            .small()
-            .color(pal.text_secondary),
-        );
-        ui.add_space(8.0);
+        let avail_w = ui.available_width();
+        let content_w = (avail_w - 48.0).clamp(320.0, 960.0);
+        let side_margin = ((avail_w - content_w) * 0.5).max(12.0);
+        let left_col_w = 340.0_f32.min(content_w);
+        let right_col_w = (content_w - left_col_w - 20.0).max(320.0);
 
+        let card_frame = egui::Frame::NONE
+            .fill(pal.card_bg)
+            .stroke(Stroke::new(1.0, pal.card_border))
+            .corner_radius(8.0)
+            .inner_margin(12);
+
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
-            // Left Column: Fire Key & Pointer Speeds
+            ui.add_space(side_margin);
             ui.vertical(|ui| {
-                ui.set_width(330.0);
-                ui.group(|ui| {
-                    ui.heading("Fire Key Setting (EEPROM 0x0124..0x012C)");
+                ui.set_min_width(content_w);
+                ui.set_max_width(content_w);
+
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(Strings::tab_advanced(lang))
+                            .strong()
+                            .size(21.0)
+                            .color(pal.text_primary),
+                    );
+                    ui.add_space(2.0);
                     ui.label(
                         egui::RichText::new(
-                            "Hardware burst parameters stored per mode in profile EEPROM.",
+                            "Configure DPI stages, Fire Key, pointer speeds, and USB polling rate:",
+                        )
+                        .small()
+                        .color(pal.text_secondary),
+                    );
+                });
+                ui.add_space(12.0);
+
+                ui.horizontal_top(|ui| {
+                    // Left Column: Fire Key & Pointer Speeds
+                    ui.vertical(|ui| {
+                        ui.set_min_width(left_col_w);
+                        ui.set_max_width(left_col_w);
+                        card_frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading("Fire Key Setting (0x0124..0x012C)");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new("[UNFINISHED]")
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(Color32::from_rgb(245, 158, 11)),
+                            );
+                        });
+                    });
+                    ui.label(
+                        egui::RichText::new(
+                            "Burst count/interval params write to EEPROM; auxiliary 0x0130..0x01D7 bytecode still needs stock-EXE capture.",
                         )
                         .small()
                         .color(pal.text_secondary),
@@ -71,6 +108,12 @@ impl Em624App {
                             self.fire_repeat as u8,
                             self.fire_interval as u16,
                         );
+                        self.log_debug(&format!(
+                            "[UI_FIRE] mode={} repeat={} interval={}ms",
+                            self.fire_mode + 1,
+                            self.fire_repeat,
+                            self.fire_interval
+                        ));
                         self.status_message = format!(
                             "Fire Key Mode {} set: {} shots @ {} ms. Click 'Flash to Mouse' to apply.",
                             self.fire_mode + 1,
@@ -88,12 +131,22 @@ impl Em624App {
                             [0x06, 0x12, 0x00, 0x1e]
                         };
                         self.profile.set_button_binding(2, binding);
+                        self.log_debug(&format!("[UI_FIRE] continuous={}", self.fire_continuous));
                     }
                 });
 
                 ui.add_space(8.0);
-                ui.group(|ui| {
+                card_frame.show(ui, |ui| {
                     ui.heading("Pointer & Wheel Speeds");
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Backend: {}",
+                            em624_driver::platform::os_mouse_backend_status()
+                        ))
+                        .small()
+                        .color(pal.text_secondary),
+                    );
+                    ui.add_space(4.0);
                     let mut os_changed = false;
                     ui.horizontal(|ui| {
                         ui.label("Moving Speed (1..11):");
@@ -143,11 +196,13 @@ impl Em624App {
                 });
             });
 
-            ui.separator();
+            ui.add_space(12.0);
 
             // Right Column: DPI Stages & Polling Rate
             ui.vertical(|ui| {
-                ui.group(|ui| {
+                ui.set_min_width(right_col_w);
+                ui.set_max_width(right_col_w);
+                card_frame.show(ui, |ui| {
                     ui.heading("DPI Stages (SPCP6662)");
                     ui.label(
                         egui::RichText::new(
@@ -249,6 +304,11 @@ impl Em624App {
                                 {
                                     let new_num = num_stages.max(i as u8 + 1);
                                     self.profile.set_active_dpi_config(new_num, i as u8);
+                                    self.log_debug(&format!(
+                                        "[UI_DPI] active stage -> {} (count={})",
+                                        i + 1,
+                                        new_num
+                                    ));
                                 }
 
                                 let mut active_checked = (i as u8) < num_stages;
@@ -262,6 +322,7 @@ impl Em624App {
                                         self.config.allow_stage_6 = true;
                                         self.config.save();
                                         self.profile.set_active_dpi_config(6, current_stage_idx);
+                                        self.log_debug("[UI_DPI] unlocked Stage 6");
                                     }
                                 } else if ui.checkbox(&mut active_checked, "").changed() {
                                     let max_allowed = if self.config.allow_stage_6 { 6 } else { 5 };
@@ -271,6 +332,7 @@ impl Em624App {
                                         (i as u8).clamp(1, max_allowed)
                                     };
                                     self.profile.set_active_dpi_config(new_num, current_stage_idx);
+                                    self.log_debug(&format!("[UI_DPI] stage_count -> {new_num}"));
                                 }
 
                                 let dpi_val = OFFICIAL_DPI_STEPS[current_step];
@@ -286,6 +348,12 @@ impl Em624App {
                                     .changed()
                                 {
                                     self.profile.set_dpi_stage_level(i, step_val as u8);
+                                    self.log_debug(&format!(
+                                        "[UI_DPI] stage {} level={} ({} DPI)",
+                                        i + 1,
+                                        step_val,
+                                        OFFICIAL_DPI_STEPS[step_val.min(14)]
+                                    ));
                                 }
 
                                 let mut color_rgb = [color.r, color.g, color.b];
@@ -298,6 +366,13 @@ impl Em624App {
                                             b: color_rgb[2],
                                         },
                                     );
+                                    self.log_debug(&format!(
+                                        "[UI_DPI] stage {} rgb=#{:02X}{:02X}{:02X}",
+                                        i + 1,
+                                        color_rgb[0],
+                                        color_rgb[1],
+                                        color_rgb[2]
+                                    ));
                                 }
 
                                 ui.end_row();
@@ -327,11 +402,21 @@ impl Em624App {
                 });
 
                 ui.add_space(8.0);
-                ui.group(|ui| {
-                    ui.heading("USB Report Rate (Polling Speed)");
+                card_frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading("USB Report Rate (Polling Speed)");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new("[UNFINISHED]")
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(Color32::from_rgb(245, 158, 11)),
+                            );
+                        });
+                    });
                     ui.label(
                         egui::RichText::new(
-                            "Hardware USB interrupt report frequency (125 Hz - 1000 Hz):",
+                            "Writes 0x0004 bits 5..4 (125..1000 Hz). Use 'Replug USB' after Flash and verify real Hz with `em624-cli telemetry`.",
                         )
                         .small()
                         .color(pal.text_secondary),
@@ -382,8 +467,9 @@ impl Em624App {
 
                     if let Some(rate) = changed_rate {
                         self.profile.set_polling_rate(rate);
+                        self.log_debug(&format!("[UI_POLLING] selected {}Hz", rate));
                         self.status_message = format!(
-                            "USB Polling Rate set to {} Hz. Click 'Flash to Mouse' to apply.",
+                            "USB Polling Rate set to {} Hz. Click 'Flash to Mouse' (then 'Replug USB' if needed) to apply.",
                             rate
                         );
                     }
@@ -399,36 +485,11 @@ impl Em624App {
                         );
                     }
                 });
-
-                ui.add_space(8.0);
-                ui.group(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.heading("Sensor Optical DSP Axis Matrix");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new("[LOCKED 180°]")
-                                    .monospace()
-                                    .size(10.0)
-                                    .color(Color32::from_rgb(46, 213, 115)),
-                            );
-                        });
-                    });
-                    ui.label(
-                        egui::RichText::new(
-                            "SPCP6662 Optical DSP Coordinate Transformation (Register Byte 0x0006 = 0x7F).",
-                        )
-                        .small()
-                        .color(pal.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new(
-                            "Safety Guard: Enforces 180° rotation matching physical PCB sensor chassis orientation. Prevents 90° tracking inversion.",
-                        )
-                        .small()
-                        .color(Color32::from_rgb(140, 180, 230)),
-                    );
-                });
             });
+        });
+                ui.add_space(16.0);
+            });
+            ui.add_space(side_margin);
         });
     }
 }

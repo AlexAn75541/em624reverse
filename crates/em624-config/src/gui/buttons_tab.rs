@@ -3,6 +3,47 @@ use crate::i18n::{Language, Strings};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use em624_driver::profile::{format_hid_key_name, format_modifiers};
 
+#[derive(Clone, Copy)]
+pub struct MouseCardLayout {
+    card_w: f32,
+    card_h: f32,
+    img_w: f32,
+    img_h: f32,
+    scale: f32,
+    top_pad: f32,
+}
+
+fn compute_mouse_card_layout(max_card_w: f32, max_card_h: f32) -> MouseCardLayout {
+    let mouse_aspect = 296.0 / 522.0;
+
+    let inner_avail_w = (max_card_w - 100.0).max(120.0);
+    let inner_avail_h = (max_card_h - 40.0).max(180.0);
+
+    let (base_w, base_h) = if inner_avail_w / inner_avail_h > mouse_aspect {
+        (inner_avail_h * mouse_aspect, inner_avail_h)
+    } else {
+        (inner_avail_w, inner_avail_w / mouse_aspect)
+    };
+
+    let img_w = base_w * 0.80;
+    let img_h = base_h * 0.80;
+
+    let scale = (img_h / 380.0).clamp(0.65, 1.25);
+    let top_pad = 36.0 * scale;
+    let bottom_pad = 20.0 * scale;
+    let card_w = (img_w + 110.0 * scale).min(max_card_w);
+    let card_h = (img_h + top_pad + bottom_pad).min(max_card_h);
+
+    MouseCardLayout {
+        card_w,
+        card_h,
+        img_w,
+        img_h,
+        scale,
+        top_pad,
+    }
+}
+
 impl Em624App {
     pub fn render_button_mode_tab(&mut self, ui: &mut egui::Ui, is_gaming: bool) {
         let pal = self.palette();
@@ -10,21 +51,42 @@ impl Em624App {
         let avail_w = ui.available_width();
         let avail_h = ui.available_height();
 
-        let pad_y = 10.0;
-        ui.add_space(pad_y);
+        let col1_w = (avail_w * 0.36).clamp(300.0, 400.0);
+        let gap_x = 24.0;
+        let max_photo_w = (avail_w - col1_w - gap_x - 32.0).clamp(260.0, 460.0);
+        let max_photo_h = (avail_h - 32.0).clamp(280.0, 620.0);
+        let photo_layout = compute_mouse_card_layout(max_photo_w, max_photo_h);
 
-        let col1_w = (avail_w * 0.38).clamp(320.0, 420.0);
-        let col2_w = (avail_w - col1_w - 24.0).max(280.0);
+        let total_group_w = col1_w + gap_x + photo_layout.card_w;
+        let left_margin = ((avail_w - total_group_w) * 0.5).max(12.0);
+        let bindings_est_h = 430.0;
+        let group_h = photo_layout.card_h.max(bindings_est_h);
+        let top_margin = ((avail_h - group_h) * 0.5).max(12.0);
+        let left_col_top_pad = ((group_h - bindings_est_h) * 0.5).max(0.0);
+        let right_col_top_pad = ((group_h - photo_layout.card_h) * 0.5).max(0.0);
 
-        ui.horizontal(|ui| {
+        ui.add_space(top_margin);
+
+        ui.horizontal_top(|ui| {
+            ui.add_space(left_margin);
+
             // Left Column: Button List
             ui.vertical(|ui| {
-                ui.set_width(col1_w);
-                ui.add_space(4.0);
-                ui.heading(if is_gaming {
-                    Strings::game_mode_title(lang)
-                } else {
-                    Strings::office_mode_title(lang)
+                ui.set_min_width(col1_w);
+                ui.set_max_width(col1_w);
+                ui.add_space(left_col_top_pad);
+                ui.horizontal(|ui| {
+                    ui.heading(format!(
+                        "{} [UNFINISHED]",
+                        if is_gaming {
+                            Strings::game_mode_title(lang)
+                        } else {
+                            Strings::office_mode_title(lang)
+                        }
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.render_mode_load_button(ui, is_gaming);
+                    });
                 });
                 ui.label(
                     egui::RichText::new(Strings::select_key_hint(lang))
@@ -154,42 +216,35 @@ impl Em624App {
                 }
             });
 
-            ui.add_space(16.0);
+            ui.add_space(gap_x);
 
             // Right Column: Mouse Visual Map
             ui.vertical(|ui| {
-                ui.set_width(col2_w);
-                self.render_mouse_photo(ui, is_gaming, avail_h - pad_y);
+                ui.set_min_width(photo_layout.card_w);
+                ui.set_max_width(photo_layout.card_w);
+                ui.add_space(right_col_top_pad);
+                self.render_mouse_photo(ui, is_gaming, photo_layout);
             });
+
+            ui.add_space(left_margin);
         });
+
+        ui.add_space(top_margin);
     }
 
-    pub fn render_mouse_photo(&mut self, ui: &mut egui::Ui, is_gaming: bool, avail_h: f32) {
+    pub fn render_mouse_photo(
+        &mut self,
+        ui: &mut egui::Ui,
+        is_gaming: bool,
+        layout: MouseCardLayout,
+    ) {
         let pal = self.palette();
-        let avail_w = ui.available_width();
-
-        let max_card_h = (avail_h - 16.0).clamp(240.0, 680.0);
-        let max_card_w = (avail_w - 12.0).max(240.0);
-
-        let mouse_aspect = 296.0 / 522.0;
-
-        let inner_avail_w = (max_card_w - 100.0).max(120.0);
-        let inner_avail_h = (max_card_h - 40.0).max(180.0);
-
-        let (base_w, base_h) = if inner_avail_w / inner_avail_h > mouse_aspect {
-            (inner_avail_h * mouse_aspect, inner_avail_h)
-        } else {
-            (inner_avail_w, inner_avail_w / mouse_aspect)
-        };
-
-        let img_w = base_w * 0.80;
-        let img_h = base_h * 0.80;
-
-        let scale = (img_h / 380.0).clamp(0.65, 1.25);
-        let top_pad = 36.0 * scale;
-        let bottom_pad = 20.0 * scale;
-        let card_w = (img_w + 110.0 * scale).min(max_card_w);
-        let card_h = (img_h + top_pad + bottom_pad).min(max_card_h);
+        let img_w = layout.img_w;
+        let img_h = layout.img_h;
+        let scale = layout.scale;
+        let top_pad = layout.top_pad;
+        let card_w = layout.card_w;
+        let card_h = layout.card_h;
 
         let (rect, _response) =
             ui.allocate_exact_size(Vec2::new(card_w, card_h), egui::Sense::hover());
@@ -199,7 +254,7 @@ impl Em624App {
             rect,
             8.0,
             pal.card_bg,
-            Stroke::new(1.0_f32, Color32::from_rgb(40, 50, 68)),
+            Stroke::new(1.0_f32, pal.card_border),
             egui::StrokeKind::Middle,
         );
 
@@ -402,15 +457,15 @@ pub fn format_binding_desc(bytes: &[u8; 4]) -> String {
             (0xe2, 0x00) | (0x00, 0xe2) => "Media: Mute".to_string(),
             (0xe9, 0x00) | (0x00, 0xe9) => "Media: Vol+".to_string(),
             (0xea, 0x00) | (0x00, 0xea) => "Media: Vol-".to_string(),
-            (0x83, 0x01) => "Media: Player".to_string(),
-            (0x23, 0x02) | (0x00, 0x81) => "Browser: Home".to_string(),
-            (0x27, 0x02) | (0x00, 0x82) => "Browser: Refresh".to_string(),
-            (0x24, 0x02) | (0x00, 0x83) => "Browser: Back".to_string(),
-            (0x25, 0x02) | (0x00, 0x84) => "Browser: Forward".to_string(),
-            (0x8a, 0x01) | (0x00, 0x8a) => "App: Mail".to_string(),
-            (0x92, 0x01) | (0x00, 0x92) => "App: Calculator".to_string(),
-            (0x94, 0x01) | (0x00, 0x94) => "App: My Computer".to_string(),
-            _ => format!("Consumer 0x{:02x}{:02x}", p2, p1),
+            (0x83, 0x01) | (0x01, 0x83) => "Media: Player".to_string(),
+            (0x23, 0x02) | (0x02, 0x23) | (0x00, 0x81) => "Browser: Home".to_string(),
+            (0x27, 0x02) | (0x02, 0x27) | (0x00, 0x82) => "Browser: Refresh".to_string(),
+            (0x24, 0x02) | (0x02, 0x24) | (0x00, 0x83) => "Browser: Back".to_string(),
+            (0x25, 0x02) | (0x02, 0x25) | (0x00, 0x84) => "Browser: Forward".to_string(),
+            (0x8a, 0x01) | (0x01, 0x8a) | (0x00, 0x8a) => "App: Mail".to_string(),
+            (0x92, 0x01) | (0x01, 0x92) | (0x00, 0x92) => "App: Calculator".to_string(),
+            (0x94, 0x01) | (0x01, 0x94) | (0x00, 0x94) => "App: My Computer".to_string(),
+            _ => format!("Consumer 0x{:02x}{:02x}", p1, p2),
         },
         0x06 => {
             if p1 == 0x01 && p2 == 0x02 {

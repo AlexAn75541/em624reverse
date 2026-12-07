@@ -1,3 +1,4 @@
+use crate::debug_log;
 use crate::device::{list_hid_devices, Em624Device, HidDeviceSummary};
 use crate::profile::MouseProfile;
 use anyhow::{Context, Result};
@@ -94,10 +95,39 @@ fn open_device(vid: Option<u16>, pid: Option<u16>) -> Result<Em624Device> {
     }
 }
 
+fn req_name(req: &IpcRequest) -> &'static str {
+    match req {
+        IpcRequest::Ping => "Ping",
+        IpcRequest::Status => "Status",
+        IpcRequest::ListDevices => "ListDevices",
+        IpcRequest::ReadChipId { .. } => "ReadChipId",
+        IpcRequest::ReadProfile { .. } => "ReadProfile",
+        IpcRequest::WriteProfile { .. } => "WriteProfile",
+        IpcRequest::SyncLed { .. } => "SyncLed",
+        IpcRequest::SwitchMode { .. } => "SwitchMode",
+        IpcRequest::WriteRegisters3b { .. } => "WriteRegisters3b",
+        IpcRequest::FixOrientation { .. } => "FixOrientation",
+        IpcRequest::ResetUsb => "ResetUsb",
+    }
+}
+
 pub fn execute_direct_request(req: IpcRequest) -> IpcResponse {
+    let name = req_name(&req);
+    let started = std::time::Instant::now();
+    debug_log::trace("DRV_EXEC", &format!("dispatching {name}"));
     match handle_request_inner(req) {
-        Ok(resp) => resp,
-        Err(err) => IpcResponse::Err(format!("{err:#}")),
+        Ok(resp) => {
+            debug_log::trace(
+                "DRV_EXEC",
+                &format!("finished {name} in {}ms", started.elapsed().as_millis()),
+            );
+            resp
+        }
+        Err(err) => {
+            let msg = format!("{err:#}");
+            debug_log::log("DRV_ERR", &format!("{name} failed: {msg}"));
+            IpcResponse::Err(msg)
+        }
     }
 }
 
@@ -171,20 +201,10 @@ fn handle_request_inner(req: IpcRequest) -> Result<IpcResponse> {
             ))
         }
         IpcRequest::ResetUsb => {
-            #[cfg(target_os = "linux")]
-            {
-                use std::os::unix::ffi::OsStrExt;
-                let api = HidApi::new()?;
-                let candidate = Em624Device::find_candidate(&api)?;
-                let path = std::ffi::OsStr::from_bytes(candidate.path().to_bytes());
-                let file = crate::usb_reset::open(Path::new(path))?;
-                crate::usb_reset::reset(file)?;
-                Ok(IpcResponse::Ok("EM624 USB reset completed".to_string()))
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                anyhow::bail!("USB bus reset is Linux-only")
-            }
+            crate::usb_reset::soft_replug_current_device()?;
+            Ok(IpcResponse::Ok(
+                "EM624 USB soft-replug completed".to_string(),
+            ))
         }
     }
 }

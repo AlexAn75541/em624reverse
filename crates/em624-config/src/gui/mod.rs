@@ -8,12 +8,10 @@ pub mod mode_controller;
 pub mod rebind_modal;
 pub mod settings_tab;
 pub mod status_bar;
-pub mod telemetry_tab;
 
 pub use config::{
-    chrono_or_simple_time, configure_fonts, format_time_date_log, icon_label, icon_label_colored,
-    icon_label_spaced, sanitize_font_filename, trim_working_set, AppConfig, Icons, Tab, ThemeMode,
-    ThemePalette,
+    configure_fonts, format_time_date_log, icon_label, icon_label_colored, icon_label_sized,
+    sanitize_font_filename, trim_working_set, AppConfig, Icon, Tab, ThemeMode, ThemePalette,
 };
 
 use crate::i18n::Strings;
@@ -35,12 +33,15 @@ pub struct Em624App {
     selected_slot: usize,                // 1..=9
     editing_slot: Option<(usize, bool)>, // (slot 1..9, is_gaming)
     mouse_texture: Option<egui::TextureHandle>,
+    mouse_led_off_texture: Option<egui::TextureHandle>,
+    mouse_logo_mask_texture: Option<egui::TextureHandle>,
     // Rebind wizard modal state
     rebind_category: usize,
     rebind_subtab: usize,
     rebind_key_code: u8,
     rebind_modifiers: u8,
     rebind_candidate: Option<[u8; 4]>,
+    rebind_sync_both_modes: bool,
     // Advanced & Fire Key settings
     fire_mode: usize,
     fire_repeat: u32,
@@ -67,38 +68,14 @@ pub struct Em624App {
     macro_custom_delay_ms: u16,
     macro_loop_mode: usize,
     macro_repeat_count: u32,
-    // Font settings, catalog & verification
+    // Font settings & cloud fetch
     font_input_name: String,
-    font_source_option: crate::font_service::FontSourceOption,
     font_check_state: crate::font_service::FontCheckState,
     font_check_rx:
         Option<std::sync::mpsc::Receiver<Result<crate::font_service::VerifiedFont, String>>>,
-    font_catalog_shown: Vec<String>,
-    font_variants: Vec<crate::font_service::FontVariant>,
-    selected_variant_idx: Option<usize>,
-    font_variant_rx:
-        Option<std::sync::mpsc::Receiver<Result<Vec<crate::font_service::FontVariant>, String>>>,
-    font_variants_loading: bool,
     pub io_rx: Option<std::sync::mpsc::Receiver<io_worker::IoProgressMsg>>,
     pub io_progress: Option<f32>,
     pub pending_led_sync: Option<(std::time::Instant, String)>,
-    // Telemetry & Diagnostics Cockpit
-    pub telemetry_active: bool,
-    pub telemetry_samples: Vec<f32>,
-    pub telemetry_last_cursor_pos: Option<egui::Pos2>,
-    pub telemetry_last_motion_time: Option<std::time::Instant>,
-    pub telemetry_current_hz: f32,
-    pub telemetry_peak_hz: f32,
-    pub telemetry_avg_hz: f32,
-    pub telemetry_min_hz: f32,
-    pub telemetry_total_events: u64,
-    pub telemetry_clicks: u32,
-    pub telemetry_click_down_instant: Option<std::time::Instant>,
-    pub telemetry_last_hold_ms: f32,
-    pub telemetry_min_hold_ms: f32,
-    pub telemetry_max_hold_ms: f32,
-    pub telemetry_cps: f32,
-    pub telemetry_recent_clicks: Vec<std::time::Instant>,
 }
 
 impl Drop for Em624App {
@@ -144,6 +121,7 @@ impl Default for Em624App {
             let archive_name = format_time_date_log();
             let _ = fs::rename(&active_log, logs_dir.join(archive_name));
         }
+        em624_driver::debug_log::init(Some(active_log), config.debug_mode, false);
 
         let cached_macro_path = config.cache_dir().join("macros.bin");
         let macro_bank = if cached_macro_path.exists() {
@@ -188,11 +166,14 @@ impl Default for Em624App {
             selected_slot: 1,
             editing_slot: None,
             mouse_texture: None,
+            mouse_led_off_texture: None,
+            mouse_logo_mask_texture: None,
             rebind_category: 0,
             rebind_subtab: 0,
             rebind_key_code: 0x04,
             rebind_modifiers: 0,
             rebind_candidate: None,
+            rebind_sync_both_modes: false,
             fire_mode: 0,
             fire_repeat: 3,
             fire_interval: 30,
@@ -221,37 +202,11 @@ impl Default for Em624App {
             macro_loop_mode: 0,
             macro_repeat_count: 1,
             font_input_name: custom_font_name.unwrap_or_else(|| "Inter".to_string()),
-            font_source_option: crate::font_service::FontSourceOption::Auto,
             font_check_state: crate::font_service::FontCheckState::Idle,
             font_check_rx: None,
-            font_catalog_shown: {
-                let mut list = Vec::new();
-                let _ = crate::font_service::get_random_font_batch(10, &mut list);
-                list
-            },
-            font_variants: Vec::new(),
-            selected_variant_idx: None,
-            font_variant_rx: None,
-            font_variants_loading: false,
             io_rx: None,
             io_progress: None,
             pending_led_sync: None,
-            telemetry_active: false,
-            telemetry_samples: Vec::with_capacity(128),
-            telemetry_last_cursor_pos: None,
-            telemetry_last_motion_time: None,
-            telemetry_current_hz: 0.0,
-            telemetry_peak_hz: 0.0,
-            telemetry_avg_hz: 0.0,
-            telemetry_min_hz: 0.0,
-            telemetry_total_events: 0,
-            telemetry_clicks: 0,
-            telemetry_click_down_instant: None,
-            telemetry_last_hold_ms: 0.0,
-            telemetry_min_hold_ms: 0.0,
-            telemetry_max_hold_ms: 0.0,
-            telemetry_cps: 0.0,
-            telemetry_recent_clicks: Vec::with_capacity(64),
         };
 
         app.sync_from_profile();
@@ -435,6 +390,7 @@ impl Em624App {
         self.config.custom_data_dir = Some(trimmed.to_string());
         self.config.save();
         self.custom_dir_error = None;
+        em624_driver::debug_log::set_log_path(master_dir.join(".logs/debug.log"));
         self.status_message = format!("Master data directory updated: {}", master_dir.display());
         self.log_debug(&format!(
             "[CONFIG] Successfully relocated master data directory to: {}",
@@ -444,24 +400,15 @@ impl Em624App {
 
     fn spawn_native_terminal(&self) {
         let log_path = self.config.logs_dir().join("debug.log");
+        self.log_debug(&format!(
+            "[DEBUG_TERM] Launching log-viewer for {}",
+            log_path.display()
+        ));
         em624_driver::platform::spawn_debug_terminal(Some(&log_path));
     }
 
-    fn log_debug(&self, msg: &str) {
-        let ts = chrono_or_simple_time();
-        let formatted = format!("[{}] {}", ts, msg);
-        println!("{}", formatted);
-        let logs_dir = self.config.logs_dir();
-        let _ = fs::create_dir_all(&logs_dir);
-        if let Ok(mut f) = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(logs_dir.join("debug.log"))
-        {
-            use std::io::Write;
-            let _ = writeln!(f, "{}", formatted);
-            let _ = f.flush();
-        }
+    pub fn log_debug(&self, msg: &str) {
+        em624_driver::debug_log::log("GUI", msg);
     }
 
     fn ensure_texture(&mut self, ctx: &egui::Context) {
@@ -469,13 +416,85 @@ impl Em624App {
             let png_bytes = include_bytes!("../../../../assets/damouse.png");
             if let Ok(img) = image::load_from_memory(png_bytes) {
                 let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
+                let width = rgba.width() as usize;
+                let height = rgba.height() as usize;
                 let pixels = rgba.into_raw();
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-                let texture =
-                    ctx.load_texture("mouse_photo", color_image, egui::TextureOptions::LINEAR);
-                self.mouse_texture = Some(texture);
 
+                let color_image =
+                    egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels);
+                self.mouse_texture = Some(ctx.load_texture(
+                    "mouse_photo",
+                    color_image,
+                    egui::TextureOptions::LINEAR,
+                ));
+
+                // Desaturate and dim colorful LED zones so LED OFF preview turns strips off cleanly.
+                let mut off_pixels = pixels.clone();
+                for px in off_pixels.as_chunks_mut::<4>().0 {
+                    if px[3] <= 20 {
+                        continue;
+                    }
+                    let rf = px[0] as f32 / 255.0;
+                    let gf = px[1] as f32 / 255.0;
+                    let bf = px[2] as f32 / 255.0;
+                    let v = rf.max(gf).max(bf);
+                    let min_c = rf.min(gf).min(bf);
+                    let s = if v > 0.0 { (v - min_c) / v } else { 0.0 };
+                    if s > 0.22 && v > 0.16 {
+                        let t = ((s - 0.22) / 0.28).clamp(0.0, 1.0);
+                        let lum = (0.299 * rf + 0.587 * gf + 0.114 * bf) * 0.22;
+                        px[0] = ((rf * (1.0 - t) + lum * t) * 255.0) as u8;
+                        px[1] = ((gf * (1.0 - t) + lum * t) * 255.0) as u8;
+                        px[2] = ((bf * (1.0 - t) + lum * t) * 255.0) as u8;
+                    }
+                }
+                let off_image =
+                    egui::ColorImage::from_rgba_unmultiplied([width, height], &off_pixels);
+                self.mouse_led_off_texture = Some(ctx.load_texture(
+                    "mouse_led_off",
+                    off_image,
+                    egui::TextureOptions::LINEAR,
+                ));
+
+                // Extract crisp pixel-exact E-DRA palm logo alpha mask (x=272..312, y=420..510).
+                const LOGO_X0: usize = 272;
+                const LOGO_Y0: usize = 420;
+                const LOGO_W: usize = 40;
+                const LOGO_H: usize = 90;
+                if width >= LOGO_X0 + LOGO_W && height >= LOGO_Y0 + LOGO_H {
+                    let mut logo_mask = vec![0u8; LOGO_W * LOGO_H * 4];
+                    for ly in 0..LOGO_H {
+                        for lx in 0..LOGO_W {
+                            let src_i = ((LOGO_Y0 + ly) * width + (LOGO_X0 + lx)) * 4;
+                            let rf = pixels[src_i] as f32 / 255.0;
+                            let gf = pixels[src_i + 1] as f32 / 255.0;
+                            let bf = pixels[src_i + 2] as f32 / 255.0;
+                            let src_a = pixels[src_i + 3] as f32 / 255.0;
+                            let v = rf.max(gf).max(bf);
+                            let min_c = rf.min(gf).min(bf);
+                            let s = if v > 0.0 { (v - min_c) / v } else { 0.0 };
+                            let alpha = (((s - 0.22) / 0.35).clamp(0.0, 1.0)
+                                * (v * 1.15).clamp(0.0, 1.0)
+                                * src_a
+                                * 255.0) as u8;
+                            let dst_i = (ly * LOGO_W + lx) * 4;
+                            logo_mask[dst_i] = 255;
+                            logo_mask[dst_i + 1] = 255;
+                            logo_mask[dst_i + 2] = 255;
+                            logo_mask[dst_i + 3] = alpha;
+                        }
+                    }
+                    let mask_image =
+                        egui::ColorImage::from_rgba_unmultiplied([LOGO_W, LOGO_H], &logo_mask);
+                    self.mouse_logo_mask_texture = Some(ctx.load_texture(
+                        "mouse_logo_mask",
+                        mask_image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                    drop(logo_mask);
+                }
+
+                drop(off_pixels);
                 drop(pixels);
                 drop(img);
                 trim_working_set();
@@ -494,53 +513,22 @@ impl Em624App {
         let (tx, rx) = std::sync::mpsc::channel();
         self.font_check_rx = Some(rx);
 
-        let opt = self.font_source_option;
-        let variant_url = self
-            .selected_variant_idx
-            .and_then(|idx| self.font_variants.get(idx))
-            .map(|v| (v.label.clone(), v.download_url.clone()));
-
         std::thread::spawn(move || {
-            let res = if let Some((var_label, url)) = variant_url {
-                crate::font_service::fetch_direct_url(&url).map(|(family, _, bytes)| {
-                    let size_kb = bytes.len() / 1024;
-                    crate::font_service::VerifiedFont {
-                        display_name: format!("{name} {var_label}"),
-                        family_name: family,
-                        source_name: "Direct Variant Download",
-                        download_url: url,
-                        font_bytes: bytes,
-                        file_size_kb: size_kb,
-                    }
-                })
-            } else {
-                crate::font_service::verify_and_fetch_font(&name, opt)
-            };
+            let res = crate::font_service::verify_and_fetch_font(
+                &name,
+                crate::font_service::FontSourceOption::Auto,
+            );
             let _ = tx.send(res);
         });
-    }
-
-    pub fn start_fetch_font_variants(&mut self) {
-        let name = self.font_input_name.trim().to_string();
-        if name.is_empty() {
-            self.font_variants.clear();
-            self.selected_variant_idx = None;
-            self.font_variants_loading = false;
-            return;
-        }
-        self.font_variants.clear();
-        self.selected_variant_idx = None;
-        self.font_variants_loading = true;
-        let opt = self.font_source_option;
-        let rx = crate::font_service::start_fetch_font_variants(name, opt);
-        self.font_variant_rx = Some(rx);
     }
 
     pub fn poll_font_verification(&mut self, ctx: &egui::Context) {
         if let Some(ref rx) = self.font_check_rx {
             if let Ok(res) = rx.try_recv() {
+                self.font_check_rx = None;
                 match res {
                     Ok(verified) => {
+                        self.apply_verified_font(ctx, &verified);
                         self.font_check_state =
                             crate::font_service::FontCheckState::Available(verified);
                     }
@@ -548,33 +536,6 @@ impl Em624App {
                         self.font_check_state = crate::font_service::FontCheckState::NotFound(err);
                     }
                 }
-                self.font_check_rx = None;
-                ctx.request_repaint();
-            }
-        }
-
-        if let Some(ref rx) = self.font_variant_rx {
-            if let Ok(res) = rx.try_recv() {
-                self.font_variants_loading = false;
-                match res {
-                    Ok(vars) => {
-                        self.font_variants = vars;
-                        self.selected_variant_idx = self
-                            .font_variants
-                            .iter()
-                            .position(|v| v.weight == 400 && !v.italic)
-                            .or(if self.font_variants.is_empty() {
-                                None
-                            } else {
-                                Some(0)
-                            });
-                    }
-                    Err(_) => {
-                        self.font_variants.clear();
-                        self.selected_variant_idx = None;
-                    }
-                }
-                self.font_variant_rx = None;
                 ctx.request_repaint();
             }
         }
@@ -670,7 +631,6 @@ impl eframe::App for Em624App {
         }
 
         ctx.set_zoom_factor(self.config.ui_scale);
-        let pal = self.palette();
 
         let visuals = match self.config.theme {
             ThemeMode::PitchBlackOled => {
@@ -707,24 +667,65 @@ impl eframe::App for Em624App {
             self.trimmed = true;
         }
 
+        let prev_tab = self.active_tab;
         egui::Panel::top("top_header").show(ui, |ui| {
             ui.add_space(6.0);
+            let avail_w = ui.available_width();
+            let nav_est_w = 700.0_f32;
+            let status_reserve_w = 270.0_f32;
+            let left_pad = ((avail_w - nav_est_w) * 0.5)
+                .clamp(4.0, (avail_w - nav_est_w - status_reserve_w).max(4.0));
+
             ui.horizontal(|ui| {
-                ui.heading(
-                    egui::RichText::new("E-DRA EM624")
-                        .strong()
-                        .color(pal.accent),
+                ui.add_space(left_pad);
+                ui.spacing_mut().item_spacing.x = 6.0;
+                self.render_mode_tab_item(ui, true);
+                self.render_mode_tab_item(ui, false);
+                ui.selectable_value(
+                    &mut self.active_tab,
+                    Tab::LedLighting,
+                    icon_label_sized(
+                        Icon::Lightbulb,
+                        Strings::tab_led(self.config.language),
+                        15.5,
+                        None,
+                    ),
                 );
-                ui.label(
-                    egui::RichText::new(Strings::app_subtitle(self.config.language))
-                        .small()
-                        .color(pal.text_secondary),
+                ui.selectable_value(
+                    &mut self.active_tab,
+                    Tab::MacroManager,
+                    icon_label_sized(
+                        Icon::Code,
+                        Strings::tab_macro(self.config.language),
+                        15.5,
+                        None,
+                    ),
+                );
+                ui.selectable_value(
+                    &mut self.active_tab,
+                    Tab::Advanced,
+                    icon_label_sized(
+                        Icon::Cogs,
+                        Strings::tab_advanced(self.config.language),
+                        15.5,
+                        None,
+                    ),
+                );
+                ui.selectable_value(
+                    &mut self.active_tab,
+                    Tab::Settings,
+                    icon_label_sized(
+                        Icon::Settings,
+                        Strings::tab_settings(self.config.language),
+                        15.5,
+                        None,
+                    ),
                 );
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .button(icon_label(
-                            Icons::REFRESH,
+                            Icon::Refresh,
                             Strings::check_connection(self.config.language),
                         ))
                         .clicked()
@@ -732,86 +733,34 @@ impl eframe::App for Em624App {
                         self.check_connection();
                     }
 
-                    if self.device_connected {
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(
-                                rect.center(),
-                                4.0,
-                                Color32::from_rgb(46, 213, 115),
-                            );
-                            ui.label(icon_label_colored(
-                                Icons::CHECK,
-                                Strings::connected(self.config.language),
-                                Color32::from_rgb(46, 213, 115),
-                            ));
-                        });
+                    let (dot_col, status_lbl, status_icon) = if self.device_connected {
+                        (
+                            Color32::from_rgb(46, 213, 115),
+                            Strings::connected(self.config.language),
+                            Icon::Check,
+                        )
                     } else {
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(
-                                rect.center(),
-                                4.0,
-                                Color32::from_rgb(255, 71, 87),
-                            );
-                            ui.label(icon_label_colored(
-                                Icons::TIMES,
-                                Strings::disconnected(self.config.language),
-                                Color32::from_rgb(255, 71, 87),
-                            ));
-                        });
-                    }
+                        (
+                            Color32::from_rgb(255, 71, 87),
+                            Strings::disconnected(self.config.language),
+                            Icon::Times,
+                        )
+                    };
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 4.0, dot_col);
+                    ui.label(icon_label_colored(status_icon, status_lbl, dot_col));
                 });
             });
             ui.add_space(6.0);
-
-            ui.horizontal(|ui| {
-                self.render_mode_tab_item(ui, true);
-                ui.add_space(6.0);
-                self.render_mode_tab_item(ui, false);
-                ui.add_space(6.0);
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::LedLighting,
-                    icon_label_spaced(
-                        Icons::LIGHTBULB,
-                        Strings::tab_led(self.config.language),
-                        5.0,
-                    ),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::MacroManager,
-                    icon_label_spaced(Icons::CODE, Strings::tab_macro(self.config.language), 12.0),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::Advanced,
-                    icon_label_spaced(
-                        Icons::COGS,
-                        Strings::tab_advanced(self.config.language),
-                        12.0,
-                    ),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::Telemetry,
-                    icon_label_spaced(
-                        Icons::CHART_BAR,
-                        Strings::tab_telemetry(self.config.language),
-                        8.0,
-                    ),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::Settings,
-                    icon_label(Icons::SETTINGS, Strings::tab_settings(self.config.language)),
-                );
-            });
-            ui.add_space(6.0);
         });
+
+        if prev_tab != self.active_tab {
+            em624_driver::debug_log::trace(
+                "UI_NAV",
+                &format!("tab switch: {:?} -> {:?}", prev_tab, self.active_tab),
+            );
+        }
 
         self.render_first_floor_action_bar(ui);
         self.render_second_floor_status_bar(ui);
@@ -825,7 +774,6 @@ impl eframe::App for Em624App {
                     Tab::Advanced => self.render_advanced_tab(ui),
                     Tab::LedLighting => self.render_led_tab(ui),
                     Tab::MacroManager => self.render_macro_tab(ui),
-                    Tab::Telemetry => self.render_telemetry_tab(ui),
                     Tab::Settings => self.render_settings_tab(ui),
                 });
         });

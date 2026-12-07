@@ -3,7 +3,7 @@ use super::Em624App;
 use crate::i18n::Strings;
 use eframe::egui::{self, Color32, Vec2};
 use em624_driver::macro_engine::pack_macros_to_profile;
-use em624_driver::profile::{format_hid_key_name, MouseProfile};
+use em624_driver::profile::format_hid_key_name;
 
 impl Em624App {
     pub fn init_rebind_modal(&mut self, slot_idx: usize, is_gaming: bool) {
@@ -13,6 +13,13 @@ impl Em624App {
         let mut cur = [0u8; 4];
         cur.copy_from_slice(&self.profile.raw[off..off + 4]);
         self.rebind_candidate = Some(cur);
+        self.log_debug(&format!(
+            "[UI_REBIND_OPEN] mode={} slot={} @0x{:04X} cur={:02X?}",
+            if is_gaming { "Gaming" } else { "Office" },
+            slot_idx,
+            off,
+            cur
+        ));
 
         let ktype = cur[0];
         let p1 = cur[1];
@@ -46,12 +53,19 @@ impl Em624App {
             }
             0x03 => match (p1, p2) {
                 (0x23, 0x02)
+                | (0x02, 0x23)
                 | (0x27, 0x02)
+                | (0x02, 0x27)
                 | (0x24, 0x02)
+                | (0x02, 0x24)
                 | (0x25, 0x02)
+                | (0x02, 0x25)
                 | (0x8a, 0x01)
+                | (0x01, 0x8a)
                 | (0x92, 0x01)
+                | (0x01, 0x92)
                 | (0x94, 0x01)
+                | (0x01, 0x94)
                 | (0x00, 0x81)
                 | (0x00, 0x82)
                 | (0x00, 0x83)
@@ -97,10 +111,14 @@ impl Em624App {
 
                 ui.label(
                     egui::RichText::new(
-                        "Hardware button remapping writes to both Office (0x00C0) & Gaming (0x00F1) tables with HID+VK translation.",
+                        "Hardware bindings write to active mode table (0x00C0 Office or 0x00F1 Gaming) unless sync-both is checked.",
                     )
                     .small()
                     .color(Color32::from_rgb(140, 180, 230)),
+                );
+                ui.checkbox(
+                    &mut self.rebind_sync_both_modes,
+                    "Sync binding to both Gaming & Office modes",
                 );
                 ui.add_space(4.0);
 
@@ -199,15 +217,39 @@ impl Em624App {
                 if binding[0] == 0x10 {
                     let _ = pack_macros_to_profile(&self.macro_bank, &mut self.profile.raw);
                 }
-                self.profile.set_button_binding(slot_idx - 1, binding);
+                if self.rebind_sync_both_modes {
+                    self.profile.set_button_binding(slot_idx - 1, binding);
+                } else {
+                    self.profile
+                        .set_mode_button_binding(is_gaming, slot_idx - 1, binding);
+                }
+                self.save_to_cached_profile();
                 let desc = format_binding_desc(&binding);
+                self.log_debug(&format!(
+                    "[REBIND_APPLY] mode={} both={} btn={} slot={} bytes={:02X?} desc='{}'",
+                    if is_gaming { "Gaming" } else { "Office" },
+                    self.rebind_sync_both_modes,
+                    btn_num,
+                    slot_idx,
+                    binding,
+                    desc
+                ));
                 self.status_message = format!(
-                    "Button {} configured to '{}'. Click 'Flash to Mouse' to apply.",
-                    btn_num, desc
+                    "Button {} ({}) configured to '{}'. Click 'Flash to Mouse' to apply.",
+                    btn_num,
+                    if self.rebind_sync_both_modes {
+                        "Both Modes"
+                    } else if is_gaming {
+                        "Gaming"
+                    } else {
+                        "Office"
+                    },
+                    desc
                 );
             }
             self.editing_slot = None;
         } else if close_modal {
+            self.log_debug(&format!("[REBIND_CANCEL] btn={btn_num} slot={slot_idx}"));
             self.editing_slot = None;
         }
     }
@@ -251,7 +293,6 @@ impl Em624App {
                 ui.horizontal_wrapped(|ui| {
                     for code in 0x04..=0x1d {
                         let name = format_hid_key_name(code);
-                        let vk = MouseProfile::hid_usage_to_vk(code);
                         let is_sel = self
                             .rebind_candidate
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
@@ -260,7 +301,7 @@ impl Em624App {
                             .add_sized([32.0, 26.0], egui::Button::selectable(is_sel, name))
                             .clicked()
                         {
-                            self.rebind_candidate = Some([0x02, 0x00, code, vk]);
+                            self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
                             self.rebind_key_code = code;
                         }
                     }
@@ -270,7 +311,6 @@ impl Em624App {
                 ui.horizontal_wrapped(|ui| {
                     for code in 0x1e..=0x27 {
                         let name = format_hid_key_name(code);
-                        let vk = MouseProfile::hid_usage_to_vk(code);
                         let is_sel = self
                             .rebind_candidate
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
@@ -279,7 +319,7 @@ impl Em624App {
                             .add_sized([36.0, 28.0], egui::Button::selectable(is_sel, name))
                             .clicked()
                         {
-                            self.rebind_candidate = Some([0x02, 0x00, code, vk]);
+                            self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
                             self.rebind_key_code = code;
                         }
                     }
@@ -309,7 +349,6 @@ impl Em624App {
                 ];
                 ui.horizontal_wrapped(|ui| {
                     for (code, label) in numpad_keys {
-                        let vk = MouseProfile::hid_usage_to_vk(code);
                         let is_sel = self
                             .rebind_candidate
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
@@ -318,7 +357,7 @@ impl Em624App {
                             .add_sized([72.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
-                            self.rebind_candidate = Some([0x02, 0x00, code, vk]);
+                            self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
                             self.rebind_key_code = code;
                         }
                     }
@@ -328,7 +367,6 @@ impl Em624App {
                 ui.horizontal_wrapped(|ui| {
                     for code in 0x3a..=0x45 {
                         let name = format_hid_key_name(code);
-                        let vk = MouseProfile::hid_usage_to_vk(code);
                         let is_sel = self
                             .rebind_candidate
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
@@ -337,7 +375,7 @@ impl Em624App {
                             .add_sized([42.0, 28.0], egui::Button::selectable(is_sel, name))
                             .clicked()
                         {
-                            self.rebind_candidate = Some([0x02, 0x00, code, vk]);
+                            self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
                             self.rebind_key_code = code;
                         }
                     }
@@ -365,7 +403,6 @@ impl Em624App {
                 ];
                 ui.horizontal_wrapped(|ui| {
                     for (code, label) in nav_keys {
-                        let vk = MouseProfile::hid_usage_to_vk(code);
                         let is_sel = self
                             .rebind_candidate
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
@@ -374,7 +411,7 @@ impl Em624App {
                             .add_sized([80.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
-                            self.rebind_candidate = Some([0x02, 0x00, code, vk]);
+                            self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
                             self.rebind_key_code = code;
                         }
                     }
@@ -396,7 +433,6 @@ impl Em624App {
                 ];
                 ui.horizontal_wrapped(|ui| {
                     for (code, label) in sym_keys {
-                        let vk = MouseProfile::hid_usage_to_vk(code);
                         let is_sel = self
                             .rebind_candidate
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
@@ -405,7 +441,7 @@ impl Em624App {
                             .add_sized([110.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
-                            self.rebind_candidate = Some([0x02, 0x00, code, vk]);
+                            self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
                             self.rebind_key_code = code;
                         }
                     }
@@ -473,8 +509,7 @@ impl Em624App {
                 }
             });
 
-        let vk = MouseProfile::hid_usage_to_vk(self.rebind_key_code);
-        self.rebind_candidate = Some([0x02, self.rebind_modifiers, self.rebind_key_code, vk]);
+        self.rebind_candidate = Some([0x02, self.rebind_modifiers, self.rebind_key_code, 0x00]);
     }
 
     fn render_category_special(&mut self, ui: &mut egui::Ui) {
@@ -498,14 +533,14 @@ impl Em624App {
 
     fn render_category_media(&mut self, ui: &mut egui::Ui) {
         let media = [
-            ("Play / Pause", [0x03, 0xcd, 0x00, 0x00]),
-            ("Next Track", [0x03, 0xb5, 0x00, 0x00]),
-            ("Previous Track", [0x03, 0xb6, 0x00, 0x00]),
-            ("Stop", [0x03, 0xb7, 0x00, 0x00]),
-            ("Volume +", [0x03, 0xe9, 0x00, 0x00]),
-            ("Volume -", [0x03, 0xea, 0x00, 0x00]),
-            ("Mute", [0x03, 0xe2, 0x00, 0x00]),
-            ("Media Player", [0x03, 0x83, 0x01, 0x00]),
+            ("Play / Pause", [0x03, 0x00, 0xcd, 0x00]),
+            ("Next Track", [0x03, 0x00, 0xb5, 0x00]),
+            ("Previous Track", [0x03, 0x00, 0xb6, 0x00]),
+            ("Stop", [0x03, 0x00, 0xb7, 0x00]),
+            ("Volume +", [0x03, 0x00, 0xe9, 0x00]),
+            ("Volume -", [0x03, 0x00, 0xea, 0x00]),
+            ("Mute", [0x03, 0x00, 0xe2, 0x00]),
+            ("Media Player", [0x03, 0x01, 0x83, 0x00]),
         ];
 
         for (label, bytes) in media {
@@ -518,15 +553,15 @@ impl Em624App {
 
     fn render_category_productivity(&mut self, ui: &mut egui::Ui) {
         let prod = [
-            ("Desktop (Win+D)", [0x02, 0x08, 0x07, b'D']),
-            ("Snip (Shift+Win+S)", [0x02, 0x0a, 0x16, b'S']),
-            ("Calculator", [0x03, 0x92, 0x01, 0x00]),
-            ("My Computer", [0x03, 0x94, 0x01, 0x00]),
-            ("Email Client", [0x03, 0x8a, 0x01, 0x00]),
-            ("Web Back", [0x03, 0x24, 0x02, 0x00]),
-            ("Web Forward", [0x03, 0x25, 0x02, 0x00]),
-            ("Web Home", [0x03, 0x23, 0x02, 0x00]),
-            ("Web Refresh", [0x03, 0x27, 0x02, 0x00]),
+            ("Desktop (Win+D)", [0x02, 0x08, 0x07, 0x00]),
+            ("Snip (Shift+Win+S)", [0x02, 0x0a, 0x16, 0x00]),
+            ("Calculator", [0x03, 0x01, 0x92, 0x00]),
+            ("My Computer", [0x03, 0x01, 0x94, 0x00]),
+            ("Email Client", [0x03, 0x01, 0x8a, 0x00]),
+            ("Web Back", [0x03, 0x02, 0x24, 0x00]),
+            ("Web Forward", [0x03, 0x02, 0x25, 0x00]),
+            ("Web Home", [0x03, 0x02, 0x23, 0x00]),
+            ("Web Refresh", [0x03, 0x02, 0x27, 0x00]),
             ("LED Mode Cycle", [0x0a, 0x01, 0x00, 0x00]),
         ];
 

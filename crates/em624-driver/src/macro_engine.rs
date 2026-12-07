@@ -1,3 +1,4 @@
+use crate::debug_log;
 use crate::profile::MouseProfile;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -548,6 +549,17 @@ pub fn pack_macros_to_profile(
             );
         }
         profile_raw[cursor..cursor + len].copy_from_slice(&hw_bytes);
+        debug_log::log(
+            "MACRO_PACK",
+            &format!(
+                "packed #{} '{}' @0x{:04X} len={}B bytes=[{}]",
+                idx + 1,
+                entry.name,
+                cursor,
+                len,
+                debug_log::hex(&hw_bytes)
+            ),
+        );
         placements.push((idx, cursor as u16, len as u8));
         cursor += len;
     }

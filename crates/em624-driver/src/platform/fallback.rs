@@ -32,8 +32,12 @@ pub fn get_os_mouse_settings() -> OsMouseSettings {
     }
 }
 
+pub fn os_mouse_backend_status() -> &'static str {
+    "OS pointer settings unsupported on this platform"
+}
+
 pub fn apply_os_mouse_settings(_settings: &OsMouseSettings) -> Result<()> {
-    Ok(())
+    bail!("OS pointer speed is only supported on Windows and Linux X11/GNOME sessions")
 }
 
 pub fn start_device_monitor() -> Receiver<DeviceStatus> {

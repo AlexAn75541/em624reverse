@@ -61,13 +61,6 @@ impl Strings {
         }
     }
 
-    pub fn tab_telemetry(lang: Language) -> &'static str {
-        match lang {
-            Language::English => "Telemetry",
-            Language::Vietnamese => "Đo Lường & Độ Trễ",
-        }
-    }
-
     pub fn tab_settings(lang: Language) -> &'static str {
         match lang {
             Language::English => "App Settings",
@@ -140,8 +133,8 @@ impl Strings {
 
     pub fn btn_export_bin(lang: Language) -> &'static str {
         match lang {
-            Language::English => "Export .bin",
-            Language::Vietnamese => "Xuất .bin",
+            Language::English => "Export Current Settings to .bin",
+            Language::Vietnamese => "Xuất cài đặt hiện tại ra .bin",
         }
     }
 
@@ -376,44 +369,57 @@ impl Strings {
     }
 
     pub fn active_dev_warning_title(lang: Language) -> &'static str {
+        // Legacy notice title kept commented out per project status update:
+        // "HARDWARE SAFETY NOTICE: E-DRA EM624 DRIVER" / "LƯU Ý AN TOÀN PHẦN CỨNG: TRÌNH ĐIỀU KHIỂN E-DRA EM624"
         match lang {
-            Language::English => "HARDWARE SAFETY NOTICE: E-DRA EM624 DRIVER",
-            Language::Vietnamese => "LƯU Ý AN TOÀN PHẦN CỨNG: TRÌNH ĐIỀU KHIỂN E-DRA EM624",
+            Language::English => "HARDWARE SAFETY & DEVELOPMENT STATUS",
+            Language::Vietnamese => "AN TOÀN PHẦN CỨNG & TRẠNG THÁI PHÁT TRIỂN",
         }
     }
 
     pub fn active_dev_warning_body(lang: Language) -> &'static str {
+        // Legacy warning body kept commented out:
+        // "Always inspect custom profiles before flashing. If optical tracking axes or button mappings behave unexpectedly after flashing, use the recovery actions below or restore DailyUse.em624 via em624-cli."
+        // "Luôn kiểm tra hồ sơ trước khi nạp vào chuột. Nếu hướng cảm biến hoặc nút bấm hoạt động bất thường sau khi nạp, dùng công cụ khôi phục bên dưới hoặc nạp lại DailyUse.em624 bằng em624-cli."
         match lang {
-            Language::English => "Always inspect custom profiles before flashing. If optical tracking axes or button mappings behave unexpectedly after flashing, use the recovery actions below or restore DailyUse.em624 via em624-cli.",
-            Language::Vietnamese => "Luôn kiểm tra hồ sơ trước khi nạp vào chuột. Nếu hướng cảm biến hoặc nút bấm hoạt động bất thường sau khi nạp, dùng công cụ khôi phục bên dưới hoặc nạp lại DailyUse.em624 bằng em624-cli.",
+            Language::English => "Verified: 2048B EEPROM read/write/checksums, DPI stages, sensor orientation (0x0006=0x7F), and macro packing (0x01F0..0x03EF). Unfinished / awaiting hardware check: Key Bindings, LED register sync (opt-in below), USB Polling Rate, Fire Key, and Linux pointer speed.",
+            Language::Vietnamese => "Đã kiểm chứng: Đọc/ghi EEPROM 2048B & checksum, các mức DPI, hướng cảm biến (0x0006=0x7F), đóng gói macro (0x01F0..0x03EF). Chưa hoàn thiện / cần kiểm tra trên chuột: Gán phím, đồng bộ LED, tần số USB Polling Rate, Fire Key và tốc độ trỏ trên Linux.",
         }
     }
 
     pub fn active_dev_mitigation_title(lang: Language) -> &'static str {
+        // Legacy mitigation title kept commented out:
+        // "Hardware Recovery & Safety Guidelines:" / "Hướng dẫn khắc phục sự cố & An toàn phần cứng:"
         match lang {
-            Language::English => "Hardware Recovery & Safety Guidelines:",
-            Language::Vietnamese => "Hướng dẫn khắc phục sự cố & An toàn phần cứng:",
+            Language::English => "Recovery & Verification Tools:",
+            Language::Vietnamese => "Công cụ Khôi phục & Kiểm tra Phần cứng:",
         }
     }
 
     pub fn active_dev_mitigation_axes(lang: Language) -> &'static str {
+        // Legacy axes guideline kept commented out:
+        // "• Inverted / Swapped Sensor Tracking: The driver enforces standard 180° PCB orientation (0x0006 = 0x7F). If optical tracking is flipped or inverted, click 'Calibrate & Fix Sensor Tracking Orientation' in the Safety section below."
         match lang {
-            Language::English => "• Inverted / Swapped Sensor Tracking: The driver enforces standard 180° PCB orientation (0x0006 = 0x7F). If optical tracking is flipped or inverted, click 'Calibrate & Fix Sensor Tracking Orientation' in the Safety section below.",
-            Language::Vietnamese => "• Lộn trục / Sai hướng cảm biến: Driver khóa chuẩn góc xoay 180° PCB (0x0006 = 0x7F). Nếu chuột bị đảo chiều, bấm nút 'Khôi phục hướng di chuột cảm biến' ở mục An toàn bên dưới.",
+            Language::English => "- Orientation Guard: 180° PCB axis (0x0006 = 0x7F) is enforced on flash; use Repair Sensor Orientation below if cursor axes swap.",
+            Language::Vietnamese => "- Bảo vệ hướng cảm biến: Luôn khóa góc 180° PCB (0x0006 = 0x7F) khi nạp; dùng nút Sửa hướng cảm biến bên dưới nếu bị đảo trục.",
         }
     }
 
     pub fn active_dev_mitigation_buttons(lang: Language) -> &'static str {
+        // Legacy buttons guideline kept commented out:
+        // "• Unresponsive Buttons: If custom keybinds cause dead clicks, unplug USB for 5s to trigger MCU power-cycle, or run: em624-cli apply-profile exampleProfiles/DailyUse.em624"
         match lang {
-            Language::English => "• Unresponsive Buttons: If custom keybinds cause dead clicks, unplug USB for 5s to trigger MCU power-cycle, or run: em624-cli apply-profile exampleProfiles/DailyUse.em624",
-            Language::Vietnamese => "• Nút bấm không phản hồi: Nếu gán nút bị đơ click, rút cáp USB 5 giây để vi điều khiển khởi động lại, hoặc khôi phục mặc định bằng: em624-cli apply-profile exampleProfiles/DailyUse.em624",
+            Language::English => "- Unresponsive Mouse / USB Refresh: Click 'Replug USB' in the bottom bar, unplug USB for 5s, or run: em624-cli apply-profile exampleProfiles/DailyUse.em624",
+            Language::Vietnamese => "- Đơ nút bấm / Làm mới USB: Bấm 'Cắm lại USB' ở thanh dưới, rút cáp 5 giây, hoặc chạy: em624-cli apply-profile exampleProfiles/DailyUse.em624",
         }
     }
 
     pub fn active_dev_mitigation_s6(lang: Language) -> &'static str {
+        // Legacy Stage 6 guideline kept commented out:
+        // "• MCU Deadlock Protection: Stage 6 DPI remains locked by default (allow_stage_6 = false) to prevent Sunplus MCU interrupt deadlock."
         match lang {
-            Language::English => "• MCU Deadlock Protection: Stage 6 DPI remains locked by default (allow_stage_6 = false) to prevent Sunplus MCU interrupt deadlock.",
-            Language::Vietnamese => "• Tránh treo MCU: Mức DPI 6 được khóa mặc định (allow_stage_6 = false) để ngăn vi điều khiển Sunplus bị treo ngắt phần cứng.",
+            Language::English => "- Diagnostics & Raw Rate Check: Hardware telemetry is now in CLI (`em624-cli telemetry`) and Stage 6 stays capped by default unless unlocked below.",
+            Language::Vietnamese => "- Chẩn đoán & Đo tần số thật: Công cụ đo Telemetry đã chuyển sang CLI (`em624-cli telemetry`) và Stage 6 mặc định được giới hạn an toàn.",
         }
     }
 

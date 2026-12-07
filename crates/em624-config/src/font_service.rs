@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::sync::mpsc::{channel, Receiver};

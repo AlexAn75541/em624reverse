@@ -60,6 +60,15 @@ pub fn apply_os_mouse_settings(settings: &OsMouseSettings) -> Result<()> {
     return fallback::apply_os_mouse_settings(settings);
 }
 
+pub fn os_mouse_backend_status() -> &'static str {
+    #[cfg(target_os = "windows")]
+    return windows::os_mouse_backend_status();
+    #[cfg(target_os = "linux")]
+    return linux::os_mouse_backend_status();
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    return fallback::os_mouse_backend_status();
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]

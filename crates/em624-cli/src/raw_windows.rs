@@ -1,4 +1,3 @@
-use super::Capture;
 use anyhow::{bail, Result};
 use em624_driver::protocol::windows_mouse_path;
 use std::ffi::CString;
@@ -84,11 +83,19 @@ impl Mouse {
         })
     }
 
-    pub fn drain(&self, state: &mut Capture) -> Result<()> {
+    pub fn drain_with<F>(&self, mut current_buttons: u8, mut on_pkt: F) -> Result<()>
+    where
+        F: FnMut(&str, &[u8], Option<(u8, i32, i32, i32)>) -> Result<()>,
+    {
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         while unsafe { PeekMessageW(&mut msg, self.hwnd, 0, 0, PM_REMOVE) } != 0 {
             if msg.message == WM_INPUT {
-                record(msg.lParam, &self.expected_path, state)?;
+                record(
+                    msg.lParam,
+                    &self.expected_path,
+                    &mut current_buttons,
+                    &mut on_pkt,
+                )?;
             }
             unsafe {
                 TranslateMessage(&msg);
@@ -96,6 +103,13 @@ impl Mouse {
             }
         }
         Ok(())
+    }
+
+    pub fn drain(&self, state: &mut crate::diag::Capture) -> Result<()> {
+        self.drain_with(state.buttons(), |source, bytes, parsed| {
+            state.packet(source, bytes, parsed)?;
+            Ok(())
+        })
     }
 }
 
@@ -126,7 +140,15 @@ fn device_name(handle: HANDLE) -> String {
     String::from_utf16_lossy(&wide)
 }
 
-fn record(lparam: LPARAM, expected_path: &str, state: &mut Capture) -> Result<()> {
+fn record<F>(
+    lparam: LPARAM,
+    expected_path: &str,
+    current_buttons: &mut u8,
+    on_pkt: &mut F,
+) -> Result<()>
+where
+    F: FnMut(&str, &[u8], Option<(u8, i32, i32, i32)>) -> Result<()>,
+{
     let hdr = std::mem::size_of::<RAWINPUTHEADER>() as u32;
     let mut size = 0u32;
     unsafe { GetRawInputData(lparam as HRAWINPUT, RID_INPUT, null_mut(), &mut size, hdr) };
@@ -162,7 +184,7 @@ fn record(lparam: LPARAM, expected_path: &str, state: &mut Capture) -> Result<()
         } else {
             0
         };
-        let mut buttons = state.buttons();
+        let mut buttons = *current_buttons;
         for (down, up, bit) in [
             (0x0001u16, 0x0002u16, 0x01u8),
             (0x0004, 0x0008, 0x02),
@@ -177,12 +199,13 @@ fn record(lparam: LPARAM, expected_path: &str, state: &mut Capture) -> Result<()
                 buttons &= !bit;
             }
         }
+        *current_buttons = buttons;
         let mut bytes = Vec::with_capacity(12);
         bytes.extend_from_slice(&flags.to_le_bytes());
         bytes.extend_from_slice(&raw_wheel.to_le_bytes());
         bytes.extend_from_slice(&mouse.lLastX.to_le_bytes());
         bytes.extend_from_slice(&mouse.lLastY.to_le_bytes());
-        state.packet(
+        on_pkt(
             "raw-mouse",
             &bytes,
             Some((buttons, mouse.lLastX, mouse.lLastY, wheel)),
@@ -193,7 +216,7 @@ fn record(lparam: LPARAM, expected_path: &str, state: &mut Capture) -> Result<()
         bytes.extend_from_slice(&kbd.VKey.to_le_bytes());
         bytes.extend_from_slice(&kbd.MakeCode.to_le_bytes());
         bytes.extend_from_slice(&kbd.Flags.to_le_bytes());
-        state.packet("raw-kbd", &bytes, None)?;
+        on_pkt("raw-kbd", &bytes, None)?;
     }
     Ok(())
 }

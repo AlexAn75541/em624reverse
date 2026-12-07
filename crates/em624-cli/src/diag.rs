@@ -1,8 +1,10 @@
+#[cfg(windows)]
+use crate::raw_windows;
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use em624_driver::protocol::{
     append_chunk, diff_profiles, hz_stats, inspect_summary, motion, simulate_side_buttons,
-    summarize_regions, CHIP_ID_CMD, MAGIC, PID, PROFILE_SIZE, READ_PROFILE, VID,
+    summarize_regions, CHIP_ID_CMD, COMMIT_0E_CMD, MAGIC, PID, PROFILE_SIZE, READ_PROFILE, VID,
 };
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::ffi::CString;
@@ -10,10 +12,6 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-#[cfg(windows)]
-#[path = "raw_windows.rs"]
-mod raw_windows;
 
 #[derive(Subcommand)]
 pub enum DiagCommands {
@@ -45,6 +43,8 @@ pub enum DiagCommands {
         /// Optional output directory for saving probe_live.em624
         out_dir: Option<PathBuf>,
     },
+    /// Send stock post-stream commit report (0x40 0x0E) to observe MCU effect
+    TestCommit0e,
 }
 
 pub fn run_diag(cmd: DiagCommands) -> Result<()> {
@@ -95,6 +95,12 @@ pub fn run_diag(cmd: DiagCommands) -> Result<()> {
                     capture(&api, Duration::from_secs(seconds), &out)
                 }
                 DiagCommands::Suite { out_dir } => run_suite(&api, out_dir.as_deref()),
+                DiagCommands::TestCommit0e => {
+                    let vendor = api.open_path(&select(&api, 1, 0xff00, 1)?)?;
+                    vendor.send_feature_report(&COMMIT_0E_CMD)?;
+                    println!("Sent 40 0E 00 00 00 00 00 00 to MI_01:Col04 OK.");
+                    Ok(())
+                }
                 _ => unreachable!(),
             }
         }

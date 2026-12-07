@@ -1,6 +1,6 @@
-use super::config::{icon_label, icon_label_colored_spaced, Icons, ThemeMode};
+use super::config::{icon_label, icon_label_colored, Icon, ThemeMode};
 use super::Em624App;
-use crate::i18n::Strings;
+use crate::i18n::{Language, Strings};
 use eframe::egui::{self, Color32, ProgressBar, RichText};
 
 impl Em624App {
@@ -19,7 +19,7 @@ impl Em624App {
                         .add_enabled(
                             !busy,
                             egui::Button::new(icon_label(
-                                Icons::DOWNLOAD,
+                                Icon::Download,
                                 Strings::btn_read(self.config.language),
                             )),
                         )
@@ -36,17 +36,35 @@ impl Em624App {
                     if ui
                         .add_enabled(
                             !busy,
-                            egui::Button::new(icon_label_colored_spaced(
-                                Icons::UPLOAD,
+                            egui::Button::new(icon_label_colored(
+                                Icon::Upload,
                                 Strings::btn_flash(self.config.language),
                                 flash_btn_color,
-                                12.0,
                             ))
                             .fill(pal.accent),
                         )
                         .clicked()
                     {
                         self.flash_to_mouse();
+                    }
+
+                    let replug_label = if self.config.language == Language::Vietnamese {
+                        "Cắm lại USB"
+                    } else {
+                        "Replug USB"
+                    };
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new(icon_label(Icon::UsbReplug, replug_label)),
+                        )
+                        .on_hover_text(
+                            "Soft-unplug and replug the EM624 USB device (Linux usbfs reset / Windows PnP disable+enable).",
+                        )
+                        .clicked()
+                    {
+                        self.log_debug("[UI_BAR] Replug USB clicked");
+                        self.reset_mouse_usb();
                     }
 
                     if self.config.show_mode_switcher {
@@ -61,22 +79,13 @@ impl Em624App {
                         }
                     }
 
-                    #[cfg(target_os = "linux")]
-                    if ui
-                        .add_enabled(!busy, egui::Button::new("Reset USB"))
-                        .on_hover_text("Reset only the EM624 USB connection via usbfs.")
-                        .clicked()
-                    {
-                        self.reset_mouse_usb();
-                    }
-
                     ui.separator();
 
                     if ui
                         .add_enabled(
                             !busy,
                             egui::Button::new(icon_label(
-                                Icons::FOLDER_OPEN,
+                                Icon::FolderOpen,
                                 Strings::btn_load(self.config.language),
                             )),
                         )
@@ -94,7 +103,7 @@ impl Em624App {
                         .add_enabled(
                             !busy,
                             egui::Button::new(icon_label(
-                                Icons::SAVE,
+                                Icon::Save,
                                 Strings::btn_save(self.config.language),
                             )),
                         )
@@ -125,40 +134,6 @@ impl Em624App {
                                 Err(e) => {
                                     self.status_message = format!("Save failed: {}", e);
                                     self.log_debug(&format!("[SAVE] Error: {}", e));
-                                }
-                            }
-                        }
-                    }
-
-                    if ui
-                        .add_enabled(
-                            !busy,
-                            egui::Button::new(icon_label(
-                                Icons::CODE,
-                                Strings::btn_export_bin(self.config.language),
-                            )),
-                        )
-                        .on_hover_text(Strings::btn_export_bin_tooltip(self.config.language))
-                        .clicked()
-                    {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Stock Compatible Profile (*.bin)", &["bin"])
-                            .set_file_name("custom_profile.bin")
-                            .save_file()
-                        {
-                            self.sync_settings_to_profile();
-                            match self.profile.export_bin(&path) {
-                                Ok(()) => {
-                                    self.status_message =
-                                        format!("Exported .bin profile to: {}", path.display());
-                                    self.log_debug(&format!(
-                                        "[EXPORT] Exported .bin profile to: {}",
-                                        path.display()
-                                    ));
-                                }
-                                Err(e) => {
-                                    self.status_message = format!("Export failed: {}", e);
-                                    self.log_debug(&format!("[EXPORT] Error: {}", e));
                                 }
                             }
                         }

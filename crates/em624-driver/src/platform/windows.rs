@@ -1,4 +1,5 @@
 use super::{resolve_cli_executable, simple_time_hms, DeviceStatus, OsMouseSettings};
+use crate::debug_log;
 use crate::device::Em624Device;
 use anyhow::{bail, Result};
 use hidapi::HidApi;
@@ -127,40 +128,58 @@ pub fn get_os_mouse_settings() -> OsMouseSettings {
     }
 }
 
+pub fn os_mouse_backend_status() -> &'static str {
+    "Windows SystemParametersInfoW (live)"
+}
+
 pub fn apply_os_mouse_settings(settings: &OsMouseSettings) -> Result<()> {
     unsafe {
         let speed = settings.pointer_speed.clamp(1, 20);
-        SystemParametersInfoW(
+        let ok_speed = SystemParametersInfoW(
             SPI_SETMOUSESPEED,
             0,
             speed as *mut _,
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         );
 
-        let mut mouse_params = [0i32; 3];
-        SystemParametersInfoW(SPI_GETMOUSE, 0, mouse_params.as_mut_ptr() as *mut _, 0);
-        mouse_params[2] = if settings.enhance_precision { 1 } else { 0 };
-        SystemParametersInfoW(
+        let mouse_params = if settings.enhance_precision {
+            [6i32, 10i32, 1i32]
+        } else {
+            [0i32, 0i32, 0i32]
+        };
+        let ok_accel = SystemParametersInfoW(
             SPI_SETMOUSE,
             0,
-            mouse_params.as_mut_ptr() as *mut _,
+            mouse_params.as_ptr() as *mut _,
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         );
 
         let dbl_time = settings.double_click_speed.clamp(100, 1000);
-        SetDoubleClickTime(dbl_time);
+        let ok_dbl = SetDoubleClickTime(dbl_time);
 
         let lines = if settings.scroll_one_screen {
             u32::MAX
         } else {
             settings.rolling_speed.clamp(1, 100)
         };
-        SystemParametersInfoW(
+        let ok_wheel = SystemParametersInfoW(
             SPI_SETWHEELSCROLLLINES,
             lines,
             null_mut(),
             SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
         );
+
+        debug_log::log(
+            "OS_MOUSE",
+            &format!(
+                "win32 apply speed={speed}(ok={ok_speed}) accel={mouse_params:?}(ok={ok_accel}) dbl={dbl_time}ms(ok={ok_dbl}) wheel_lines={lines}(ok={ok_wheel})"
+            ),
+        );
+        if ok_speed == 0 || ok_accel == 0 || ok_dbl == 0 || ok_wheel == 0 {
+            bail!(
+                "SystemParametersInfoW returned failure (speed={ok_speed}, accel={ok_accel}, dbl={ok_dbl}, wheel={ok_wheel})"
+            );
+        }
     }
     Ok(())
 }

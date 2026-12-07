@@ -20,50 +20,69 @@ impl Em624App {
         let pal = self.palette();
         let lang = self.config.language;
 
-        ui.add_space(6.0);
-        ui.heading(Strings::tab_macro(lang));
-        ui.label(
-            RichText::new(
-                "Create, edit, and pack hardware keystroke & click sequences into EEPROM (0x01F0..0x03EF).",
-            )
-            .small()
-            .color(pal.text_secondary),
-        );
-        ui.add_space(8.0);
+        let avail_w = ui.available_width();
+        let content_w = (avail_w - 48.0).clamp(320.0, 1020.0);
+        let side_margin = ((avail_w - content_w) * 0.5).max(12.0);
 
-        let used_bytes = estimate_packed_bytes(&self.macro_bank);
-        let budget_frac = (used_bytes as f32 / HW_MACRO_REGION_LEN as f32).clamp(0.0, 1.0);
+        ui.add_space(10.0);
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "EEPROM Macro Budget: {} / {} bytes",
-                    used_bytes, HW_MACRO_REGION_LEN
-                ))
-                .monospace()
-                .size(11.0)
-                .color(if used_bytes > HW_MACRO_REGION_LEN {
-                    Color32::from_rgb(255, 71, 87)
-                } else {
-                    pal.accent
-                }),
-            );
-            ui.add(ProgressBar::new(budget_frac).desired_width(180.0));
-        });
-        ui.add_space(8.0);
+            ui.add_space(side_margin);
+            ui.vertical(|ui| {
+                ui.set_min_width(content_w);
+                ui.set_max_width(content_w);
 
-        let total_w = ui.available_width();
-        let col1_w = (total_w * 0.25).clamp(170.0, 250.0);
-        let col2_w = (total_w * 0.45).max(280.0);
-        let col3_w = (total_w - col1_w - col2_w - 28.0).max(200.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(Strings::tab_macro(lang))
+                            .strong()
+                            .size(21.0)
+                            .color(pal.text_primary),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(
+                            "Create, edit, and pack hardware keystroke & click sequences into EEPROM (0x01F0..0x03EF).",
+                        )
+                        .small()
+                        .color(pal.text_secondary),
+                    );
+                    ui.add_space(8.0);
+                    let used_bytes = estimate_packed_bytes(&self.macro_bank);
+                    let budget_frac =
+                        (used_bytes as f32 / HW_MACRO_REGION_LEN as f32).clamp(0.0, 1.0);
+                    ui.horizontal(|ui| {
+                        let budget_w = 370.0_f32.min(content_w);
+                        ui.add_space(((content_w - budget_w) * 0.5).max(0.0));
+                        ui.label(
+                            RichText::new(format!(
+                                "EEPROM Macro Budget: {} / {} bytes",
+                                used_bytes, HW_MACRO_REGION_LEN
+                            ))
+                            .monospace()
+                            .size(11.0)
+                            .color(if used_bytes > HW_MACRO_REGION_LEN {
+                                Color32::from_rgb(255, 71, 87)
+                            } else {
+                                pal.accent
+                            }),
+                        );
+                        ui.add(ProgressBar::new(budget_frac).desired_width(160.0));
+                    });
+                });
+                ui.add_space(10.0);
 
-        // No hardcoded height clamps: columns expand naturally inside outer ScrollArea::both()
-        let card_frame = egui::Frame::NONE
-            .fill(pal.card_bg)
-            .stroke(egui::Stroke::new(1.0, pal.card_border))
-            .corner_radius(8.0)
-            .inner_margin(10);
+                let col1_w = (content_w * 0.24).clamp(170.0, 230.0);
+                let col2_w = (content_w * 0.46).max(280.0);
+                let col3_w = (content_w - col1_w - col2_w - 36.0).max(200.0);
 
-        ui.horizontal_top(|ui| {
+                // No hardcoded height clamps: columns expand naturally inside outer ScrollArea::both()
+                let card_frame = egui::Frame::NONE
+                    .fill(pal.card_bg)
+                    .stroke(egui::Stroke::new(1.0, pal.card_border))
+                    .corner_radius(8.0)
+                    .inner_margin(10);
+
+                ui.horizontal_top(|ui| {
             // Column 1: Macro Library
             ui.vertical(|ui| {
                 ui.set_width(col1_w);
@@ -375,12 +394,17 @@ impl Em624App {
                             Ok(placements) => {
                                 self.profile.recalculate_checksums();
                                 self.save_to_cached_profile();
+                                self.log_debug(&format!(
+                                    "[UI_MACRO] packed {} macro(s) to EEPROM 0x01F0..0x03EF",
+                                    placements.len()
+                                ));
                                 self.status_message = format!(
                                     "Packed {} macro(s) into EEPROM 0x01F0..0x03EF.",
                                     placements.len()
                                 );
                             }
                             Err(e) => {
+                                self.log_debug(&format!("[UI_MACRO_ERR] pack failed: {e}"));
                                 self.status_message = format!("Macro pack warning: {e}");
                             }
                         }
@@ -390,8 +414,14 @@ impl Em624App {
                     if ui.button("Save Macro Bank to Disk").clicked() {
                         let macro_path = self.config.cache_dir().join("macros.bin");
                         if let Err(e) = self.macro_bank.save_file(&macro_path) {
+                            self.log_debug(&format!("[UI_MACRO_ERR] save failed: {e}"));
                             self.status_message = format!("Failed to save macro bank: {e}");
                         } else {
+                            self.log_debug(&format!(
+                                "[UI_MACRO] saved {} macros to {}",
+                                self.macro_bank.macros.len(),
+                                macro_path.display()
+                            ));
                             self.status_message = format!(
                                 "Macro bank saved to disk ({} macros).",
                                 self.macro_bank.macros.len()
@@ -400,6 +430,10 @@ impl Em624App {
                     }
                 });
             });
+                });
+                ui.add_space(16.0);
+            });
+            ui.add_space(side_margin);
         });
     }
 }

@@ -1,3 +1,4 @@
+use crate::debug_log;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -389,18 +390,18 @@ impl MouseProfile {
                 (0xe2, 0x00) | (0x00, 0xe2) => "Media: Mute".to_string(),
                 (0xe9, 0x00) | (0x00, 0xe9) => "Media: Vol+".to_string(),
                 (0xea, 0x00) | (0x00, 0xea) => "Media: Vol-".to_string(),
-                (0x83, 0x01) => "Media: Player".to_string(),
-                (0x23, 0x02) | (0x00, 0x81) => "Browser: Home".to_string(),
-                (0x27, 0x02) | (0x00, 0x82) => "Browser: Refresh".to_string(),
-                (0x24, 0x02) | (0x00, 0x83) => "Browser: Back".to_string(),
-                (0x25, 0x02) | (0x00, 0x84) => "Browser: Forward".to_string(),
-                (0x26, 0x02) => "Browser: Stop".to_string(),
-                (0x21, 0x02) => "Browser: Search".to_string(),
-                (0x2a, 0x02) => "Browser: Favorites".to_string(),
-                (0x8a, 0x01) | (0x00, 0x8a) => "App: Mail".to_string(),
-                (0x92, 0x01) | (0x00, 0x92) => "App: Calculator".to_string(),
-                (0x94, 0x01) | (0x00, 0x94) => "App: My Computer".to_string(),
-                _ => format!("Consumer 0x{:02x}{:02x}", p2, p1),
+                (0x83, 0x01) | (0x01, 0x83) => "Media: Player".to_string(),
+                (0x23, 0x02) | (0x02, 0x23) | (0x00, 0x81) => "Browser: Home".to_string(),
+                (0x27, 0x02) | (0x02, 0x27) | (0x00, 0x82) => "Browser: Refresh".to_string(),
+                (0x24, 0x02) | (0x02, 0x24) | (0x00, 0x83) => "Browser: Back".to_string(),
+                (0x25, 0x02) | (0x02, 0x25) | (0x00, 0x84) => "Browser: Forward".to_string(),
+                (0x26, 0x02) | (0x02, 0x26) => "Browser: Stop".to_string(),
+                (0x21, 0x02) | (0x02, 0x21) => "Browser: Search".to_string(),
+                (0x2a, 0x02) | (0x02, 0x2a) => "Browser: Favorites".to_string(),
+                (0x8a, 0x01) | (0x01, 0x8a) | (0x00, 0x8a) => "App: Mail".to_string(),
+                (0x92, 0x01) | (0x01, 0x92) | (0x00, 0x92) => "App: Calculator".to_string(),
+                (0x94, 0x01) | (0x01, 0x94) | (0x00, 0x94) => "App: My Computer".to_string(),
+                _ => format!("Consumer 0x{:02x}{:02x}", p1, p2),
             },
             0x05 => format!("Macro #{}", p2.saturating_add(1)),
             0x06 => {
@@ -459,6 +460,17 @@ impl MouseProfile {
         self.raw[0x00f0] = Self::calculate_checksum(&self.raw[0x00c0..0x00f0]);
         self.raw[0x0121] = Self::calculate_checksum(&self.raw[0x00f1..0x0121]);
         self.raw[0x03ff] = Self::calculate_checksum(&self.raw[0x03f8..0x03ff]);
+        debug_log::trace(
+            "CHECKSUM",
+            &format!(
+                "s0=0x{:02X} s1=0x{:02X} off=0x{:02X} game=0x{:02X} ftr=0x{:02X}",
+                self.raw[0x00a3],
+                self.raw[0x00bf],
+                self.raw[0x00f0],
+                self.raw[0x0121],
+                self.raw[0x03ff],
+            ),
+        );
     }
 
     /// Clamp all 6 DPI stage nibbles to max 14 (12000 DPI max hardware spec).
@@ -570,10 +582,15 @@ impl MouseProfile {
         let cur = (self.raw[0x00a6] & 0x07).min(5);
         self.raw[0x00a6] = upper | cur;
 
-        self.raw[0x03f9] &= 0x7f;
-
         self.recalculate_checksums();
         self.refresh_stages();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "apply_safe_profile: 0x0004=0x{:02X} 0x0006=0x{:02X} 0x00A4=0x{:02X} 0x00A6=0x{:02X}",
+                self.raw[0x0004], self.raw[0x0006], self.raw[0x00a4], self.raw[0x00a6]
+            ),
+        );
     }
 
     pub fn get_polling_rate(&self) -> u16 {
@@ -589,6 +606,7 @@ impl MouseProfile {
     }
 
     pub fn set_active_mode(&mut self, is_gaming: bool) {
+        let prev = self.raw[0x00a4];
         self.is_gaming_mode = is_gaming;
         if is_gaming {
             self.raw[0x00a4] = 0x01;
@@ -600,21 +618,36 @@ impl MouseProfile {
             self.raw[0x00aa] = 0x00;
         }
         self.recalculate_checksums();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_active_mode is_gaming={} (0x00A4: 0x{:02X}->0x{:02X})",
+                is_gaming, prev, self.raw[0x00a4]
+            ),
+        );
     }
 
     pub fn set_polling_rate(&mut self, rate_hz: u16) {
         if self.raw.len() != PROFILE_SIZE {
             return;
         }
+        let prev = self.raw[0x0004];
         let rate_bits: u8 = match rate_hz {
             125 => 0x00,
             250 => 0x01,
             500 => 0x02,
             _ => 0x03,
         };
+        // Authentic stock profiles only store polling rate in 0x0004 bits 5..4 (0x00AC stays 0x00).
         self.raw[0x0004] = (self.raw[0x0004] & 0x0f) | 0xc0 | (rate_bits << 4);
-        self.raw[0x00ac] = (self.raw[0x00ac] & 0xfc) | rate_bits;
         self.recalculate_checksums();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_polling_rate {}Hz (0x0004: 0x{:02X}->0x{:02X})",
+                rate_hz, prev, self.raw[0x0004]
+            ),
+        );
     }
 
     pub fn get_active_dpi_config(&self) -> (u8, u8) {
@@ -708,6 +741,16 @@ impl MouseProfile {
         self.raw[off + 2] = lo;
         self.raw[0x012d] = 0x00;
         self.recalculate_checksums();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_fire_key mode={} repeat={} interval={}ms raw=[{}]",
+                m + 1,
+                repeat_count,
+                interval_ms,
+                debug_log::hex(&self.raw[off..off + 3])
+            ),
+        );
     }
 
     pub fn get_led_mode(&self) -> u8 {
@@ -738,6 +781,13 @@ impl MouseProfile {
             self.raw[0x03f9] = 0x04;
         }
         self.recalculate_checksums();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_led_mode {} (0x00A5=0x{:02X}, 0x03F8=0x{:02X})",
+                clean_mode, self.raw[0x00a5], self.raw[0x03f8]
+            ),
+        );
     }
 
     pub fn get_led_speed(&self) -> u8 {
@@ -769,6 +819,15 @@ impl MouseProfile {
         self.raw[0x03fc] = mcu_step;
         self.raw[0x03fd] = mcu_step;
         self.recalculate_checksums();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_led_speed step={} (0x0038=0x{:02X}, 0x03FA..0x03FD=[{}])",
+                speed,
+                self.raw[0x0038],
+                debug_log::hex(&self.raw[0x03fa..0x03fe])
+            ),
+        );
     }
 
     pub fn get_led_brightness(&self) -> u8 {
@@ -789,23 +848,68 @@ impl MouseProfile {
         self.raw[0x00a7] = if dim { 0x44 } else { 0x84 };
         self.raw[0x00a5] |= 0x80;
         self.recalculate_checksums();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_led_brightness dim={} (0x00A7=0x{:02X})",
+                dim, self.raw[0x00a7]
+            ),
+        );
     }
 
-    pub fn set_button_binding(&mut self, slot_idx: usize, mut binding: [u8; 4]) {
+    /// Update a button binding slot (`0..12`) in ONLY Gaming (`0x00F1`) or Office (`0x00C0`) table.
+    /// Type 0x02 records keep `byte[3] == 0x00` matching all authentic stock EM624 .bin files.
+    pub fn set_mode_button_binding(&mut self, is_gaming: bool, slot_idx: usize, binding: [u8; 4]) {
         if self.raw.len() != PROFILE_SIZE || slot_idx >= 12 {
             return;
         }
-        if binding[0] == 0x02 && binding[3] == 0x00 {
-            binding[3] = Self::hid_usage_to_vk(binding[2]);
-        }
-        let office_offset = 0x00c0 + slot_idx * 4;
-        let gaming_offset = 0x00f1 + slot_idx * 4;
-
-        self.raw[office_offset..office_offset + 4].copy_from_slice(&binding);
-        self.raw[gaming_offset..gaming_offset + 4].copy_from_slice(&binding);
+        let table_base = if is_gaming { 0x00f1 } else { 0x00c0 };
+        let offset = table_base + slot_idx * 4;
+        let prev: [u8; 4] = self.raw[offset..offset + 4].try_into().unwrap_or([0; 4]);
+        self.raw[offset..offset + 4].copy_from_slice(&binding);
 
         self.recalculate_checksums();
         self.refresh_stages();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_mode_button_binding mode={} slot={} @0x{:04X}: [{}] -> [{}]",
+                if is_gaming { "Gaming" } else { "Office" },
+                slot_idx + 1,
+                offset,
+                debug_log::hex(&prev),
+                debug_log::hex(&binding),
+            ),
+        );
+    }
+
+    pub fn set_button_binding(&mut self, slot_idx: usize, binding: [u8; 4]) {
+        if self.raw.len() != PROFILE_SIZE || slot_idx >= 12 {
+            return;
+        }
+        let off_prev: [u8; 4] = self.raw[0x00c0 + slot_idx * 4..0x00c0 + slot_idx * 4 + 4]
+            .try_into()
+            .unwrap_or([0; 4]);
+        let gam_prev: [u8; 4] = self.raw[0x00f1 + slot_idx * 4..0x00f1 + slot_idx * 4 + 4]
+            .try_into()
+            .unwrap_or([0; 4]);
+
+        self.raw[0x00c0 + slot_idx * 4..0x00c0 + slot_idx * 4 + 4].copy_from_slice(&binding);
+        self.raw[0x00f1 + slot_idx * 4..0x00f1 + slot_idx * 4 + 4].copy_from_slice(&binding);
+
+        self.recalculate_checksums();
+        self.refresh_stages();
+        debug_log::log(
+            "PROFILE",
+            &format!(
+                "set_button_binding(BOTH) slot={}: office [{}]->[{}], gaming [{}]->[{}]",
+                slot_idx + 1,
+                debug_log::hex(&off_prev),
+                debug_log::hex(&binding),
+                debug_log::hex(&gam_prev),
+                debug_log::hex(&binding),
+            ),
+        );
     }
 
     pub fn write_macro_bytecode(&mut self, slot: usize, bytecode: &[u8]) {
@@ -852,7 +956,6 @@ impl MouseProfile {
 
         let user_rate_byte = self.raw[0x0004];
         let user_dpi_cfg = self.raw[0x00a6];
-        let user_poll_ac = self.raw[0x00ac];
 
         let baseline = include_bytes!("../../../exampleProfiles/DailyUse.bin");
         self.raw.copy_from_slice(baseline);
@@ -861,7 +964,6 @@ impl MouseProfile {
         let upper = user_dpi_cfg & 0x38;
         let cur = (user_dpi_cfg & 0x07).min(5);
         self.raw[0x00a6] = upper | cur;
-        self.raw[0x00ac] = user_poll_ac & 0x03;
 
         self.raw[0x0005] = 0x0f;
         self.raw[0x0006] = 0x7f;
@@ -1051,7 +1153,7 @@ mod tests {
         profile.set_polling_rate(1000);
         assert_eq!(profile.get_polling_rate(), 1000);
         assert_eq!(profile.raw[0x0004], 0xff);
-        assert_eq!(profile.raw[0x00ac], 0x03);
+        assert_eq!(profile.raw[0x00ac], 0x00);
 
         profile.set_dpi_stage_level(0, 6);
         assert_eq!(profile.dpi_stages[0].approx_dpi, 1600);
@@ -1111,13 +1213,17 @@ mod tests {
         profile.set_active_mode(false);
         assert!(!profile.is_gaming_mode);
 
-        let sides = [(1, [0x02, 0x00, 0x14, 0x51]), (4, [0x02, 0x00, 0x2c, 0x20])];
+        let sides = [(1, [0x02, 0x00, 0x14, 0x00]), (4, [0x02, 0x00, 0x2c, 0x00])];
         for (slot, binding) in sides {
-            profile.set_button_binding(slot, [binding[0], binding[1], binding[2], 0]);
+            profile.set_button_binding(slot, binding);
         }
-        assert_eq!(profile.office_buttons[4].param3, 0x20);
-        assert_eq!(profile.gaming_buttons[4].param3, 0x20);
+        assert_eq!(profile.office_buttons[4].param3, 0x00);
+        assert_eq!(profile.gaming_buttons[4].param3, 0x00);
         assert_eq!(profile.office_buttons[4].description, "Space");
+
+        profile.set_mode_button_binding(true, 1, [0x01, 0x08, 0x00, 0x02]);
+        assert_eq!(profile.gaming_buttons[1].description, "Forward (Side 1)");
+        assert_eq!(profile.office_buttons[1].description, "Q");
         assert_eq!(
             profile.raw[0x00f0],
             MouseProfile::calculate_checksum(&profile.raw[0x00c0..0x00f0])

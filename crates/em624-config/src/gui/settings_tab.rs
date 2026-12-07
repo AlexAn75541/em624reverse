@@ -1,6 +1,8 @@
-use super::config::{icon_label_colored, icon_label_spaced, Icons, ThemeMode, ThemePalette};
+use super::config::{
+    icon_label, icon_label_colored, icon_label_sized, Icon, ThemeMode, ThemePalette,
+};
 use super::Em624App;
-use crate::font_service::{self, FontCheckState, FontSourceOption};
+use crate::font_service::FontCheckState;
 use crate::i18n::{Language, Strings};
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, Vec2};
 use std::fs;
@@ -67,7 +69,7 @@ fn settings_card(
     ui: &mut egui::Ui,
     pal: &ThemePalette,
     card_w: f32,
-    icon: &str,
+    icon: Icon,
     title: &str,
     subtitle: &str,
     add_body: impl FnOnce(&mut egui::Ui, f32),
@@ -82,12 +84,7 @@ fn settings_card(
             ui.set_min_width(inner_w);
             ui.set_max_width(inner_w);
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(format!("{icon}  {title}"))
-                        .strong()
-                        .size(16.0)
-                        .color(pal.accent),
-                );
+                ui.label(icon_label_sized(icon, title, 16.0, Some(pal.accent)));
                 if !subtitle.is_empty() {
                     ui.add_space(2.0);
                     ui.label(RichText::new(subtitle).small().color(pal.text_secondary));
@@ -136,7 +133,7 @@ impl Em624App {
                 ui.set_min_width(content_w);
                 ui.set_max_width(content_w);
 
-                self.render_settings_header(ui, &pal, lang, content_w);
+                self.render_settings_header(ui, &pal, lang);
                 ui.add_space(14.0);
                 self.render_settings_notice(ui, theme, lang, content_w);
                 ui.add_space(14.0);
@@ -155,13 +152,7 @@ impl Em624App {
         });
     }
 
-    fn render_settings_header(
-        &mut self,
-        ui: &mut egui::Ui,
-        pal: &ThemePalette,
-        lang: Language,
-        content_w: f32,
-    ) {
+    fn render_settings_header(&self, ui: &mut egui::Ui, pal: &ThemePalette, lang: Language) {
         ui.vertical_centered(|ui| {
             ui.label(
                 RichText::new(Strings::settings_title(lang))
@@ -175,44 +166,8 @@ impl Em624App {
                     .small()
                     .color(pal.text_secondary),
             );
-            ui.add_space(10.0);
-
-            egui::Frame::NONE
-                .fill(pal.card_bg)
-                .stroke(Stroke::new(1.0, pal.card_border))
-                .corner_radius(20.0)
-                .inner_margin(Margin::symmetric(14, 6))
-                .show(ui, |ui| {
-                    ui.set_max_width((content_w - 24.0).max(220.0));
-                    ui.horizontal(|ui| {
-                        let dot_color = if self.device_connected {
-                            Color32::from_rgb(46, 213, 115)
-                        } else {
-                            Color32::from_rgb(255, 71, 87)
-                        };
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
-                        ui.painter().circle_filled(rect.center(), 4.5, dot_color);
-                        ui.label(
-                            RichText::new(&self.connected_info)
-                                .small()
-                                .strong()
-                                .color(dot_color),
-                        );
-                        ui.add_space(8.0);
-                        if ui
-                            .small_button(icon_label_spaced(
-                                Icons::REFRESH,
-                                Strings::check_connection(lang),
-                                6.0,
-                            ))
-                            .clicked()
-                        {
-                            self.check_connection();
-                        }
-                    });
-                });
         });
+        // Removed duplicate Check Connection pill here; top bar provides connection status & Check Connection.
     }
 
     fn render_settings_notice(
@@ -250,6 +205,12 @@ impl Em624App {
                 ui.set_min_width(inner_w);
                 ui.set_max_width(inner_w);
                 ui.vertical_centered(|ui| {
+                    // Old notice lines commented out after architecture & protocol audit:
+                    // ui.label(RichText::new("[!] HARDWARE SAFETY NOTICE: E-DRA EM624 DRIVER").strong().size(14.0).color(title_col));
+                    // ui.label(RichText::new("Always inspect custom profiles before flashing. If optical tracking axes or button mappings behave unexpectedly after flashing, use the recovery actions below or restore DailyUse.em624 via em624-cli.").small().color(body_col));
+                    // ui.label(RichText::new("• Inverted / Swapped Sensor Tracking: The driver enforces standard 180° PCB orientation (0x0006 = 0x7F)...").small().color(body_col));
+                    // ui.label(RichText::new("• Unresponsive Buttons: If custom keybinds cause dead clicks, unplug USB for 5s...").small().color(body_col));
+                    // ui.label(RichText::new("• MCU Deadlock Protection: Stage 6 DPI remains locked by default (allow_stage_6 = false)...").small().color(body_col));
                     ui.label(
                         RichText::new(format!("[!] {}", Strings::active_dev_warning_title(lang)))
                             .strong()
@@ -311,7 +272,7 @@ impl Em624App {
             ui,
             pal,
             content_w,
-            Icons::SETTINGS,
+            Icon::Settings,
             title,
             subtitle,
             |ui, inner_w| {
@@ -334,6 +295,7 @@ impl Em624App {
                     {
                         self.config.language = Language::English;
                         self.config.save();
+                        self.log_debug("[UI_SETTINGS] language=English");
                     }
                     if pill_button(
                         ui,
@@ -347,6 +309,7 @@ impl Em624App {
                     {
                         self.config.language = Language::Vietnamese;
                         self.config.save();
+                        self.log_debug("[UI_SETTINGS] language=Vietnamese");
                     }
                 });
 
@@ -393,6 +356,7 @@ impl Em624App {
                         {
                             self.config.ui_scale = val;
                             self.config.save();
+                            self.log_debug(&format!("[UI_SETTINGS] ui_scale={val}"));
                         }
                     }
                 });
@@ -457,6 +421,7 @@ impl Em624App {
             if pill_button(ui, pal, theme, self.config.theme == mode, label, size).clicked() {
                 self.config.theme = mode;
                 self.config.save();
+                self.log_debug(&format!("[UI_SETTINGS] theme={mode:?}"));
             }
         }
     }
@@ -482,13 +447,22 @@ impl Em624App {
         lang: Language,
         content_w: f32,
     ) {
+        const QUICK_FONTS: &[&str] = &[
+            "Inter",
+            "Roboto",
+            "Montserrat",
+            "Space Grotesk",
+            "JetBrains Mono",
+            "Outfit",
+        ];
+
         settings_card(
             ui,
             pal,
             content_w,
-            Icons::SEARCH,
+            Icon::Search,
             Strings::font_section_title(lang),
-            Strings::font_section_desc(lang),
+            "Switch UI typography in one click from curated presets or any Google/Fontshare font name:",
             |ui, inner_w| {
                 let active_font = self
                     .config
@@ -505,170 +479,79 @@ impl Em624App {
                 ui.add_space(10.0);
                 ui.vertical_centered(|ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(Strings::font_input_label(lang));
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut self.font_input_name)
-                                .desired_width(180.0)
-                                .hint_text("e.g. Inter, Roboto..."),
-                        );
-                        if resp.changed() {
-                            self.font_check_state = FontCheckState::Idle;
-                        }
-
-                        ui.label(Strings::font_source_label(lang));
-                        egui::ComboBox::from_id_salt("cloud_font_source_selector")
-                            .selected_text(self.font_source_option.display_name())
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.font_source_option,
-                                    FontSourceOption::Auto,
-                                    "Auto (Google Fonts + Fontshare)",
-                                );
-                                ui.selectable_value(
-                                    &mut self.font_source_option,
-                                    FontSourceOption::GoogleFonts,
-                                    "Google Fonts (1500+ fonts)",
-                                );
-                                ui.selectable_value(
-                                    &mut self.font_source_option,
-                                    FontSourceOption::Fontshare,
-                                    "Fontshare (Free Quality Fonts)",
-                                );
-                            });
-                    });
-                });
-
-                ui.add_space(10.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("Quick Font Catalog (Google Fonts & Fontshare):")
-                            .small()
-                            .color(pal.text_secondary),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let mut clicked_font = None;
-                        for name in &self.font_catalog_shown {
-                            let is_active = self.font_input_name.eq_ignore_ascii_case(name);
-                            if ui.selectable_label(is_active, name).clicked() {
-                                clicked_font = Some(name.clone());
-                            }
-                        }
-                        if let Some(font) = clicked_font {
-                            self.font_input_name = font;
-                            self.start_fetch_font_variants();
-                            self.start_font_verification();
-                        }
-                        if ui
-                            .button(RichText::new("+ See More").strong().color(pal.accent))
-                            .on_hover_text("Fetch another 10 random fonts from the catalog")
-                            .clicked()
-                        {
-                            font_service::get_random_font_batch(10, &mut self.font_catalog_shown);
-                        }
-                    });
-                });
-
-                ui.add_space(10.0);
-                let font_selected = !self.font_input_name.trim().is_empty();
-                inset_panel(ui, pal, inner_w, |ui| {
-                    ui.add_enabled_ui(font_selected, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("Font Variant / Weight:").strong());
-                            if !font_selected {
-                                ui.label(
-                                    RichText::new("(Select or enter a font name first)")
-                                        .italics()
-                                        .color(pal.text_secondary),
-                                );
-                            } else if self.font_variants_loading {
-                                ui.spinner();
-                                ui.label("Fetching variants from cloud...");
-                            } else if self.font_variants.is_empty() {
-                                ui.label(
-                                    RichText::new("Standard / Default Weight").color(pal.accent),
-                                );
-                            } else {
-                                let current_label = self
-                                    .selected_variant_idx
-                                    .and_then(|idx| self.font_variants.get(idx))
-                                    .map(|v| v.label.as_str())
-                                    .unwrap_or("Select variant");
-                                egui::ComboBox::from_id_salt("font_variant_selector_dropdown")
-                                    .selected_text(current_label)
-                                    .show_ui(ui, |ui| {
-                                        let mut changed = false;
-                                        for (idx, var) in self.font_variants.iter().enumerate() {
-                                            let is_sel = self.selected_variant_idx == Some(idx);
-                                            if ui.selectable_label(is_sel, &var.label).clicked() {
-                                                self.selected_variant_idx = Some(idx);
-                                                changed = true;
-                                            }
-                                        }
-                                        if changed {
-                                            self.start_font_verification();
-                                        }
-                                    });
-                            }
-                        });
-                    });
-                });
-
-                ui.add_space(10.0);
-                let action_w = ((inner_w - PILL_GAP * 2.0) / 3.0).clamp(110.0, 175.0);
-                let action_pad = ((inner_w - (action_w * 3.0 + PILL_GAP * 2.0)) * 0.5).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(action_pad);
-                    ui.spacing_mut().item_spacing.x = PILL_GAP;
-
-                    let is_checking = matches!(self.font_check_state, FontCheckState::Checking(_));
-                    let can_verify = !is_checking && !self.font_input_name.trim().is_empty();
-                    if ui
-                        .add_enabled(
-                            can_verify,
-                            egui::Button::new(icon_label_spaced(
-                                Icons::SEARCH,
-                                Strings::verify_font_btn(lang),
-                                6.0,
-                            ))
-                            .min_size(Vec2::new(action_w, 30.0)),
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        let is_default = self.config.custom_font_name.is_none();
+                        if pill_button(
+                            ui,
+                            pal,
+                            theme,
+                            is_default,
+                            "Dosis (Default)",
+                            Vec2::new(112.0, 26.0),
                         )
+                        .clicked()
+                        {
+                            self.reset_to_default_font(ui.ctx());
+                        }
+                        for &preset in QUICK_FONTS {
+                            let is_active = self
+                                .config
+                                .custom_font_name
+                                .as_deref()
+                                .is_some_and(|n| n.eq_ignore_ascii_case(preset));
+                            if pill_button(
+                                ui,
+                                pal,
+                                theme,
+                                is_active,
+                                preset,
+                                Vec2::new(108.0, 26.0),
+                            )
+                            .clicked()
+                            {
+                                self.font_input_name = preset.to_string();
+                                self.start_font_verification();
+                            }
+                        }
+                    });
+                });
+
+                ui.add_space(10.0);
+                let is_checking = matches!(self.font_check_state, FontCheckState::Checking(_));
+                let can_fetch = !is_checking && !self.font_input_name.trim().is_empty();
+                let btn_w = 104.0_f32;
+                let input_w = (inner_w - btn_w * 2.0 - 96.0).clamp(140.0, 240.0);
+                let row_pad = ((inner_w - (input_w + btn_w * 2.0 + 72.0)) * 0.5).max(0.0);
+
+                ui.horizontal(|ui| {
+                    ui.add_space(row_pad);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(Strings::font_input_label(lang));
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.font_input_name)
+                            .desired_width(input_w)
+                            .hint_text("Custom font name..."),
+                    );
+                    if resp.changed() {
+                        self.font_check_state = FontCheckState::Idle;
+                    }
+
+                    let apply_btn = egui::Button::new(icon_label_colored(
+                        Icon::Check,
+                        Strings::apply_font_btn(lang),
+                        contrast_on_accent(theme),
+                    ))
+                    .fill(pal.accent);
+                    if ui
+                        .add_enabled(can_fetch, apply_btn.min_size(Vec2::new(btn_w, 28.0)))
                         .clicked()
                     {
                         self.start_font_verification();
                     }
 
-                    let is_available =
-                        matches!(self.font_check_state, FontCheckState::Available(_));
-                    let apply_btn = if is_available {
-                        egui::Button::new(icon_label_colored(
-                            Icons::CHECK,
-                            Strings::apply_font_btn(lang),
-                            contrast_on_accent(theme),
-                        ))
-                        .fill(pal.accent)
-                    } else {
-                        egui::Button::new(icon_label_spaced(
-                            Icons::CHECK,
-                            Strings::apply_font_btn(lang),
-                            6.0,
-                        ))
-                    };
-                    if ui
-                        .add_enabled(is_available, apply_btn.min_size(Vec2::new(action_w, 30.0)))
-                        .clicked()
-                    {
-                        if let FontCheckState::Available(ref verified) =
-                            self.font_check_state.clone()
-                        {
-                            self.apply_verified_font(ui.ctx(), verified);
-                        }
-                    }
-
                     if ui
                         .add_sized(
-                            Vec2::new(action_w, 30.0),
+                            Vec2::new(btn_w, 28.0),
                             egui::Button::new(Strings::reset_font_btn(lang)),
                         )
                         .clicked()
@@ -679,18 +562,12 @@ impl Em624App {
 
                 ui.add_space(8.0);
                 ui.vertical_centered(|ui| match &self.font_check_state {
-                    FontCheckState::Idle => {
-                        ui.label(
-                            RichText::new("Verify a font before applying it across the app.")
-                                .small()
-                                .color(pal.text_secondary),
-                        );
-                    }
+                    FontCheckState::Idle => {}
                     FontCheckState::Checking(name) => {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label(
-                                RichText::new(format!("Querying '{name}'..."))
+                                RichText::new(format!("Fetching & applying '{name}'..."))
                                     .color(Color32::from_rgb(255, 200, 80)),
                             );
                         });
@@ -698,8 +575,8 @@ impl Em624App {
                     FontCheckState::Available(verified) => {
                         ui.label(
                             RichText::new(format!(
-                                "[OK] {} ({}, {} KB) ready to apply.",
-                                verified.display_name, verified.source_name, verified.file_size_kb
+                                "[OK] Active: {} ({})",
+                                verified.display_name, verified.source_name
                             ))
                             .strong()
                             .color(Color32::from_rgb(46, 213, 115)),
@@ -738,7 +615,7 @@ impl Em624App {
             ui,
             pal,
             content_w,
-            Icons::FOLDER_OPEN,
+            Icon::FolderOpen,
             title,
             subtitle,
             |ui, inner_w| {
@@ -798,11 +675,7 @@ impl Em624App {
                     if ui
                         .add_sized(
                             Vec2::new(btn_w, 30.0),
-                            egui::Button::new(icon_label_spaced(
-                                Icons::FOLDER_OPEN,
-                                "Open App Folder",
-                                10.0,
-                            )),
+                            egui::Button::new(icon_label(Icon::FolderOpen, "Open App Folder")),
                         )
                         .clicked()
                     {
@@ -815,11 +688,7 @@ impl Em624App {
                     if ui
                         .add_sized(
                             Vec2::new(btn_w, 30.0),
-                            egui::Button::new(icon_label_spaced(
-                                Icons::FOLDER_OPEN,
-                                "Open Data Folder",
-                                10.0,
-                            )),
+                            egui::Button::new(icon_label(Icon::FolderOpen, "Open Data Folder")),
                         )
                         .clicked()
                     {
@@ -836,11 +705,7 @@ impl Em624App {
                     if ui
                         .add_sized(
                             Vec2::new(btn_w, 30.0),
-                            egui::Button::new(icon_label_spaced(
-                                Icons::FOLDER_OPEN,
-                                "Open Cache Folder",
-                                10.0,
-                            )),
+                            egui::Button::new(icon_label(Icon::FolderOpen, "Open Cache Folder")),
                         )
                         .clicked()
                     {
@@ -851,10 +716,9 @@ impl Em624App {
                     if ui
                         .add_sized(
                             Vec2::new(btn_w, 30.0),
-                            egui::Button::new(icon_label_spaced(
-                                Icons::CODE,
+                            egui::Button::new(icon_label(
+                                Icon::Code,
                                 Strings::btn_export_bin(lang),
-                                10.0,
                             )),
                         )
                         .on_hover_text(Strings::btn_export_bin_tooltip(lang))
@@ -867,6 +731,10 @@ impl Em624App {
                         {
                             self.sync_settings_to_profile();
                             if let Ok(()) = self.profile.export_bin(&path) {
+                                self.log_debug(&format!(
+                                    "[EXPORT_BIN] Exported 2048B profile to {}",
+                                    path.display()
+                                ));
                                 self.status_message =
                                     format!("Exported .bin profile to: {}", path.display());
                             }
@@ -889,7 +757,7 @@ impl Em624App {
             ui,
             pal,
             content_w,
-            Icons::COGS,
+            Icon::Cogs,
             Strings::safety_title(lang),
             Strings::safety_desc(lang),
             |ui, inner_w| {
@@ -931,6 +799,46 @@ impl Em624App {
                     {
                         self.config.show_mode_switcher = show_mode;
                         self.config.save();
+                        self.log_debug(&format!("[CONFIG] show_mode_switcher={show_mode}"));
+                    }
+
+                    ui.add_space(4.0);
+                    let mut auto_led = self.config.auto_sync_led;
+                    let auto_led_label = if lang == Language::Vietnamese {
+                        "Tự động đồng bộ LED xuống chuột ngay khi chỉnh (mặc định TẮT)"
+                    } else {
+                        "Auto-sync LED changes to mouse immediately (default OFF)"
+                    };
+                    if ui
+                        .checkbox(&mut auto_led, auto_led_label)
+                        .on_hover_text(
+                            "When unchecked (default), LED changes only update local profile & simulator until you click 'Flash to Mouse' or Force Resync below.",
+                        )
+                        .changed()
+                    {
+                        self.config.auto_sync_led = auto_led;
+                        self.config.save();
+                        self.log_debug(&format!("[CONFIG] auto_sync_led={auto_led}"));
+                    }
+
+                    ui.add_space(4.0);
+                    let mut verbose_dbg = self.config.debug_mode;
+                    let verbose_label = if lang == Language::Vietnamese {
+                        "Ghi nhật ký gỡ lỗi chi tiết (lưu mọi thao tác UI, thanh ghi & gói USB HID)"
+                    } else {
+                        "Verbose Debug Logging (record all UI actions, registers & USB HID packets)"
+                    };
+                    if ui
+                        .checkbox(&mut verbose_dbg, verbose_label)
+                        .on_hover_text(
+                            "Writes detailed per-packet HID hex and register traces to em624/.logs/debug.log.",
+                        )
+                        .changed()
+                    {
+                        self.config.debug_mode = verbose_dbg;
+                        self.config.save();
+                        em624_driver::debug_log::set_verbose(verbose_dbg);
+                        self.log_debug(&format!("[CONFIG] debug_mode={verbose_dbg}"));
                     }
                 });
 
@@ -950,7 +858,7 @@ impl Em624App {
                         .add_sized(
                             Vec2::new(btn_w, 32.0),
                             egui::Button::new(icon_label_colored(
-                                Icons::REFRESH,
+                                Icon::Refresh,
                                 repair_label,
                                 pal.accent,
                             ))
@@ -968,7 +876,7 @@ impl Em624App {
                         .add_sized(
                             Vec2::new(btn_w, 32.0),
                             egui::Button::new(icon_label_colored(
-                                Icons::TERMINAL,
+                                Icon::Terminal,
                                 Strings::launch_terminal_btn(lang),
                                 contrast_on_accent(theme),
                             ))
@@ -977,6 +885,36 @@ impl Em624App {
                         .clicked()
                     {
                         self.spawn_native_terminal();
+                    }
+                });
+
+                ui.add_space(8.0);
+                let resync_w = (btn_w * 2.0 + PILL_GAP).min(inner_w);
+                let resync_pad = ((inner_w - resync_w) * 0.5).max(0.0);
+                let resync_label = if lang == Language::Vietnamese {
+                    "Đồng bộ lại phần cứng LED (0x40 0x05, 0x07 & 0xB4 Commit)"
+                } else {
+                    "Force Hardware LED Resync (0x40 0x05, 0x07 & 0xB4 Commit)"
+                };
+                ui.horizontal(|ui| {
+                    ui.add_space(resync_pad);
+                    if ui
+                        .add_sized(
+                            Vec2::new(resync_w, 32.0),
+                            egui::Button::new(icon_label_colored(
+                                Icon::Refresh,
+                                resync_label,
+                                pal.text_primary,
+                            ))
+                            .fill(pal.panel_bg)
+                            .stroke(Stroke::new(1.0, pal.card_border)),
+                        )
+                        .on_hover_text(
+                            "Sends all LED registers, 0x03F0..0x03FF footer, and 0x40 0x01 0x07 0xB4 0x30 commit to the mouse.",
+                        )
+                        .clicked()
+                    {
+                        self.force_sync_led_now("Manual Hardware Resync");
                     }
                 });
             },
@@ -989,7 +927,7 @@ impl Em624App {
             ui,
             pal,
             content_w,
-            Icons::CODE,
+            Icon::Code,
             Strings::about_title(lang),
             "",
             |ui, _inner_w| {

@@ -1,9 +1,13 @@
 mod diag;
+#[cfg(windows)]
+mod raw_windows;
+mod telemetry;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use diag::DiagCommands;
 use em624_driver::client::DriverClient;
+use em624_driver::debug_log;
 use em624_driver::macro_engine::{
     bind_macro_to_slot, pack_macros_to_profile, unpack_macros_from_profile, MacroAction, MacroBank,
     MacroCycleMode, MacroEntry, MouseButton,
@@ -29,6 +33,9 @@ struct Cli {
     /// Override target USB Product ID (hex or decimal, e.g. 0x08b8)
     #[arg(long, global = true, value_parser = parse_u16_any)]
     pid: Option<u16>,
+    /// Enable verbose debug logging to em624/.logs/debug.log and stderr
+    #[arg(short, long, global = true)]
+    verbose: bool,
     #[command(subcommand)]
     command: Commands,
 }
@@ -168,7 +175,7 @@ enum Commands {
         #[arg(long)]
         live: bool,
     },
-    /// Rebind physical button slot (1..=12) on both Office and Gaming tables
+    /// Rebind physical button slot (1..=12) on Gaming, Office, or both tables
     Rebind {
         /// Button slot (1..=12; physical switches: 1=L, 2=Fwd, 4=R, 5=Back, 7=Mid, 8=DPI-, 9=DPI+)
         #[arg(long)]
@@ -176,6 +183,9 @@ enum Commands {
         /// Action spec (e.g. 'left', 'right', 'middle', 'forward', 'back', 'fire', 'dpi-loop', 'key:ctrl+shift+s', 'media:vol+', 'macro:0x01f0', 'raw:01,01,00,00', 'none')
         #[arg(long)]
         action: String,
+        /// Target button table: both | gaming | office
+        #[arg(long, default_value = "both")]
+        mode: String,
         #[arg(long)]
         profile: Option<PathBuf>,
         #[arg(short, long)]
@@ -193,9 +203,27 @@ enum Commands {
         #[command(subcommand)]
         action: OsMouseCommands,
     },
-    /// Reset EM624 USB connection (Linux usbfs USBDEVFS_RESET)
-    #[cfg(target_os = "linux")]
+    /// Soft-unplug & replug EM624 USB device (Linux usbfs / Windows PnP)
+    #[command(alias = "replug-usb")]
     ResetUsb,
+    /// Deep system check + raw HID & converted hardware telemetry report (Hz, jitter, chatter, clicks)
+    Telemetry {
+        /// Capture window in seconds (1..=600)
+        #[arg(short, long, default_value_t = 10)]
+        seconds: u64,
+        /// Run deep system & EEPROM check only (no live packet capture)
+        #[arg(long)]
+        no_capture: bool,
+        /// Max raw packet lines to print to stdout
+        #[arg(long, default_value_t = 30)]
+        raw_limit: usize,
+        /// Export full raw + converted telemetry report (.json or .csv)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Emit final report JSON to stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Listen in real time to mouse hardware events and probed packets
     #[command(alias = "sniff")]
     Listen {
@@ -447,26 +475,25 @@ pub fn parse_rebind_action(spec: &str) -> Result<[u8; 4]> {
             }
         }
         let hid = parse_hid_key_spec(parts[parts.len() - 1])?;
-        let vk = MouseProfile::hid_usage_to_vk(hid);
-        return Ok([0x02, mods, hid, vk]);
+        return Ok([0x02, mods, hid, 0x00]);
     }
     if let Some(rest) = lower.strip_prefix("media:") {
         return match rest {
-            "play" | "pause" | "play-pause" => Ok([0x03, 0xcd, 0x00, 0x00]),
-            "next" => Ok([0x03, 0xb5, 0x00, 0x00]),
-            "prev" => Ok([0x03, 0xb6, 0x00, 0x00]),
-            "stop" => Ok([0x03, 0xb7, 0x00, 0x00]),
-            "vol+" => Ok([0x03, 0xe9, 0x00, 0x00]),
-            "vol-" => Ok([0x03, 0xea, 0x00, 0x00]),
-            "mute" => Ok([0x03, 0xe2, 0x00, 0x00]),
-            "player" => Ok([0x03, 0x83, 0x01, 0x00]),
-            "mail" => Ok([0x03, 0x8a, 0x01, 0x00]),
-            "calc" | "calculator" => Ok([0x03, 0x92, 0x01, 0x00]),
-            "computer" => Ok([0x03, 0x94, 0x01, 0x00]),
-            "home" => Ok([0x03, 0x23, 0x02, 0x00]),
-            "back" => Ok([0x03, 0x24, 0x02, 0x00]),
-            "forward" => Ok([0x03, 0x25, 0x02, 0x00]),
-            "refresh" => Ok([0x03, 0x27, 0x02, 0x00]),
+            "play" | "pause" | "play-pause" => Ok([0x03, 0x00, 0xcd, 0x00]),
+            "next" => Ok([0x03, 0x00, 0xb5, 0x00]),
+            "prev" => Ok([0x03, 0x00, 0xb6, 0x00]),
+            "stop" => Ok([0x03, 0x00, 0xb7, 0x00]),
+            "vol+" => Ok([0x03, 0x00, 0xe9, 0x00]),
+            "vol-" => Ok([0x03, 0x00, 0xea, 0x00]),
+            "mute" => Ok([0x03, 0x00, 0xe2, 0x00]),
+            "player" => Ok([0x03, 0x01, 0x83, 0x00]),
+            "mail" => Ok([0x03, 0x01, 0x8a, 0x00]),
+            "calc" | "calculator" => Ok([0x03, 0x01, 0x92, 0x00]),
+            "computer" => Ok([0x03, 0x01, 0x94, 0x00]),
+            "home" => Ok([0x03, 0x02, 0x23, 0x00]),
+            "back" => Ok([0x03, 0x02, 0x24, 0x00]),
+            "forward" => Ok([0x03, 0x02, 0x25, 0x00]),
+            "refresh" => Ok([0x03, 0x02, 0x27, 0x00]),
             _ => bail!("Unknown media action '{rest}'"),
         };
     }
@@ -623,6 +650,11 @@ fn print_profile_summary(profile: &MouseProfile) {
 fn main() -> Result<()> {
     platform::ensure_console_allocated();
     let cli = Cli::parse();
+    debug_log::init(
+        Some(PathBuf::from("em624/.logs/debug.log")),
+        cli.verbose,
+        cli.verbose,
+    );
     let client = DriverClient::new(cli.socket, cli.direct);
 
     match cli.command {
@@ -910,6 +942,7 @@ fn main() -> Result<()> {
         Commands::Rebind {
             slot,
             action,
+            mode,
             profile: p_path,
             output,
             live,
@@ -920,7 +953,14 @@ fn main() -> Result<()> {
             let binding = parse_rebind_action(&action)?;
             let (mut profile, from_dev) =
                 load_or_read_profile(p_path.as_deref(), &client, cli.vid, cli.pid)?;
-            profile.set_button_binding((slot - 1) as usize, binding);
+            match mode.trim().to_ascii_lowercase().as_str() {
+                "both" | "all" => profile.set_button_binding((slot - 1) as usize, binding),
+                "gaming" | "game" => {
+                    profile.set_mode_button_binding(true, (slot - 1) as usize, binding)
+                }
+                "office" => profile.set_mode_button_binding(false, (slot - 1) as usize, binding),
+                other => bail!("Invalid --mode '{other}' (expected both, gaming, or office)"),
+            }
             persist_or_flash(
                 &profile,
                 p_path.as_deref(),
@@ -1058,10 +1098,29 @@ fn main() -> Result<()> {
                 println!("Applied OS mouse settings: {s:?}");
             }
         },
-        #[cfg(target_os = "linux")]
         Commands::ResetUsb => {
             let transport = client.reset_usb()?;
-            println!("EM624 USB reset completed via {transport}.");
+            println!("EM624 USB soft-replug completed via {transport}.");
+        }
+        Commands::Telemetry {
+            seconds,
+            no_capture,
+            raw_limit,
+            out,
+            json,
+        } => {
+            telemetry::run_telemetry(
+                &client,
+                telemetry::TelemetryOptions {
+                    vid: cli.vid,
+                    pid: cli.pid,
+                    seconds,
+                    no_capture,
+                    raw_limit,
+                    out: out.as_deref(),
+                    json_stdout: json,
+                },
+            )?;
         }
         Commands::Listen { timeout } => platform::listen_raw_input(timeout)?,
         Commands::LogViewer { log_file } => run_log_viewer(log_file)?,
@@ -1174,11 +1233,11 @@ mod tests {
         assert_eq!(parse_led_mode("off").unwrap(), 6);
         assert_eq!(
             parse_rebind_action("key:shift+win+s").unwrap(),
-            [0x02, 0x0a, 0x16, b'S']
+            [0x02, 0x0a, 0x16, 0x00]
         );
         assert_eq!(
             parse_rebind_action("media:vol+").unwrap(),
-            [0x03, 0xe9, 0x00, 0x00]
+            [0x03, 0x00, 0xe9, 0x00]
         );
         assert_eq!(
             parse_rebind_action("macro:0x01f0").unwrap(),
