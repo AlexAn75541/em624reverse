@@ -7,6 +7,16 @@ pub mod i18n;
 use anyhow::Result;
 
 fn main() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/mnt/wslg").exists()
+        && std::env::var_os("DISPLAY").is_some()
+        && std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none()
+    {
+        // WSLg Weston RDP backend segfaults on hardware Wayland EGL dma-buf;
+        // falling back to XWayland avoids crashing the compositor.
+        std::env::remove_var("WAYLAND_DISPLAY");
+    }
+
     let icon_data = image::load_from_memory(include_bytes!("../../../assets/em624.ico"))
         .ok()
         .map(|img| {
