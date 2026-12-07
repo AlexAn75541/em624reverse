@@ -190,9 +190,9 @@ cargo clippy --all-targets -- -D warnings
 
 - **Documentation Portal & Web Visualizer**: https://alexan75541.github.io/em624reverse/
 - **Hardware Reverse-Engineering Guide**: [`AGENTS.md`](./AGENTS.md)
-- **Button Bytecode & Microswitch Matrix**: [`BUTTON_SPEC.md`](./BUTTON_SPEC.md)
-- **Linux Setup & Architecture**: [`LINUX.md`](./LINUX.md)
-- **Migration from Stock Vendor Utility**: [`MIGRATION.md`](./MIGRATION.md)
+- **Button Bytecode & Microswitch Matrix**: [`markdowns/BUTTON_SPEC.md`](./markdowns/BUTTON_SPEC.md)
+- **Linux Setup & Architecture**: [`markdowns/LINUX.md`](./markdowns/LINUX.md)
+- **Migration from Stock Vendor Utility**: [`markdowns/MIGRATION.md`](./markdowns/MIGRATION.md)
 
 ---
 

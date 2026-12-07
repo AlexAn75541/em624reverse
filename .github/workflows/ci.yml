@@ -2,9 +2,10 @@ name: CI - Cross-Platform Build & Pre-Release
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, new-version ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, new-version ]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -64,18 +65,18 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy / Linter
-        run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
+        run: cargo clippy --workspace --locked --target ${{ matrix.target }} --all-targets -- -D warnings
 
       - name: Unit Tests (Host Native)
         if: matrix.target != 'aarch64-pc-windows-msvc'
-        run: cargo test --locked --release --target ${{ matrix.target }}
+        run: cargo test --workspace --locked --release --target ${{ matrix.target }}
 
       - name: Unit Tests (Compile Check for Cross-Target)
         if: matrix.target == 'aarch64-pc-windows-msvc'
-        run: cargo test --locked --no-run --release --target ${{ matrix.target }}
+        run: cargo test --workspace --locked --no-run --release --target ${{ matrix.target }}
 
-      - name: Build Release Binary
-        run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Build Release Binaries
+        run: cargo build --workspace --locked --release --target ${{ matrix.target }}
 
       - name: Package Windows (.zip)
         if: matrix.platform == 'windows'
@@ -83,9 +84,16 @@ jobs:
         run: |
           $pkgName = "em624-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path "dist/$pkgName" | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/em624-reversed.exe" "dist/$pkgName/"
-          Copy-Item -Recurse exampleProfiles "dist/$pkgName/"
+          Copy-Item "target/${{ matrix.target }}/release/em624-driver.exe" "dist/$pkgName/"
+          Copy-Item "target/${{ matrix.target }}/release/em624-config.exe" "dist/$pkgName/"
+          Copy-Item "target/${{ matrix.target }}/release/em624-cli.exe" "dist/$pkgName/"
           Copy-Item LICENSE "dist/$pkgName/"
+          if (Get-ChildItem -Path "dist/$pkgName" -Recurse -Filter "*.md") {
+            throw "Markdown files must not be included in shipped packages"
+          }
+          if (Test-Path "dist/$pkgName/exampleProfiles") {
+            throw "exampleProfiles must not be included in shipped packages"
+          }
           Compress-Archive -Path "dist/$pkgName" -DestinationPath "$pkgName.zip" -Force
           Get-Item "$pkgName.zip"
 
@@ -93,14 +101,24 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           mkdir -p dist/em624-linux-x64
-          cp target/${{ matrix.target }}/release/em624-reversed dist/em624-linux-x64/
-          cp -r exampleProfiles dist/em624-linux-x64/
+          cp target/${{ matrix.target }}/release/em624-driver dist/em624-linux-x64/
+          cp target/${{ matrix.target }}/release/em624-config dist/em624-linux-x64/
+          cp target/${{ matrix.target }}/release/em624-cli dist/em624-linux-x64/
           cp LICENSE dist/em624-linux-x64/
-          chmod +x dist/em624-linux-x64/em624-reversed
+          chmod +x dist/em624-linux-x64/em624-driver dist/em624-linux-x64/em624-config dist/em624-linux-x64/em624-cli
+          if find dist/em624-linux-x64 -name '*.md' | grep -q .; then
+            echo "Markdown files must not be included in shipped packages"
+            exit 1
+          fi
+          if [ -e dist/em624-linux-x64/exampleProfiles ]; then
+            echo "exampleProfiles must not be included in shipped packages"
+            exit 1
+          fi
           cd dist
           zip -r ../em624-linux-x64.zip em624-linux-x64
           cd ..
           ls -lh em624-linux-x64.zip
+          unzip -l em624-linux-x64.zip
 
       - name: Upload Windows Package Artifact
         if: matrix.platform == 'windows'
@@ -155,9 +173,9 @@ jobs:
           Automated continuous build of the **E-DRA EM624 Mouse Configurator**.
 
           ### Complete Packages Included:
-          - **Windows (x64)**: `em624-windows-x64.zip` (Contains standalone GUI `em624-reversed.exe` + `exampleProfiles/` + `LICENSE`)
-          - **Windows on ARM (ARM64)**: `em624-windows-arm64.zip` (Contains standalone GUI `em624-reversed.exe` + `exampleProfiles/` + `LICENSE`)
-          - **Linux (x64)**: `em624-linux-x64.zip` (Contains standalone GUI/CLI binary `em624-reversed` + `exampleProfiles/` + `LICENSE`)
+          - **Windows (x64)**: `em624-windows-x64.zip` (`em624-driver.exe`, `em624-config.exe`, `em624-cli.exe`, `LICENSE`)
+          - **Windows on ARM (ARM64)**: `em624-windows-arm64.zip` (`em624-driver.exe`, `em624-config.exe`, `em624-cli.exe`, `LICENSE`)
+          - **Linux (x64)**: `em624-linux-x64.zip` (`em624-driver`, `em624-config`, `em624-cli`, `LICENSE`)
 
           ### Features:
           - **100% Native Offline Rust UI** (eframe/egui): zero HTML, zero webview, zero network activity.

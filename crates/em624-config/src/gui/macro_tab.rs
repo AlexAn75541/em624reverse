@@ -1,0 +1,400 @@
+use super::Em624App;
+use crate::i18n::Strings;
+use eframe::egui::{self, Color32, ProgressBar, RichText};
+use em624_driver::macro_engine::{
+    estimate_packed_bytes, pack_macros_to_profile, MacroAction, MacroCycleMode, MacroEntry,
+    MouseButton, HW_MACRO_REGION_LEN,
+};
+use em624_driver::profile::format_hid_key_name;
+
+const KEY_CHOICES: &[u8] = &[
+    0x2c, 0x28, 0x29, 0x2b, 0x2a, // Space, Enter, Esc, Tab, Backspace
+    0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13,
+    0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, // A..Z
+    0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, // 1..0
+    0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, // F1..F12
+];
+
+impl Em624App {
+    pub fn render_macro_tab(&mut self, ui: &mut egui::Ui) {
+        let pal = self.palette();
+        let lang = self.config.language;
+
+        ui.add_space(6.0);
+        ui.heading(Strings::tab_macro(lang));
+        ui.label(
+            RichText::new(
+                "Create, edit, and pack hardware keystroke & click sequences into EEPROM (0x01F0..0x03EF).",
+            )
+            .small()
+            .color(pal.text_secondary),
+        );
+        ui.add_space(8.0);
+
+        let used_bytes = estimate_packed_bytes(&self.macro_bank);
+        let budget_frac = (used_bytes as f32 / HW_MACRO_REGION_LEN as f32).clamp(0.0, 1.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "EEPROM Macro Budget: {} / {} bytes",
+                    used_bytes, HW_MACRO_REGION_LEN
+                ))
+                .monospace()
+                .size(11.0)
+                .color(if used_bytes > HW_MACRO_REGION_LEN {
+                    Color32::from_rgb(255, 71, 87)
+                } else {
+                    pal.accent
+                }),
+            );
+            ui.add(ProgressBar::new(budget_frac).desired_width(180.0));
+        });
+        ui.add_space(8.0);
+
+        let total_w = ui.available_width();
+        let col1_w = (total_w * 0.25).clamp(170.0, 250.0);
+        let col2_w = (total_w * 0.45).max(280.0);
+        let col3_w = (total_w - col1_w - col2_w - 28.0).max(200.0);
+
+        // No hardcoded height clamps: columns expand naturally inside outer ScrollArea::both()
+        ui.horizontal_top(|ui| {
+            // Column 1: Macro Library
+            ui.vertical(|ui| {
+                ui.set_width(col1_w);
+                ui.label(RichText::new("Macro Library").strong());
+                ui.add_space(4.0);
+
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(col1_w - 16.0);
+                    if self.macro_bank.macros.is_empty() {
+                        ui.label(
+                            RichText::new("(No macros)")
+                                .small()
+                                .color(pal.text_secondary),
+                        );
+                    } else {
+                        for (i, m) in self.macro_bank.macros.iter().enumerate() {
+                            let selected = self.selected_macro == Some(i);
+                            if ui.selectable_label(selected, &m.name).clicked() {
+                                self.selected_macro = Some(i);
+                                match m.cycle_mode {
+                                    MacroCycleMode::HoldToRepeat => self.macro_loop_mode = 1,
+                                    MacroCycleMode::ReleaseStop => self.macro_loop_mode = 3,
+                                    MacroCycleMode::RepeatCount(1) => self.macro_loop_mode = 0,
+                                    MacroCycleMode::RepeatCount(n) => {
+                                        self.macro_loop_mode = 2;
+                                        self.macro_repeat_count = u32::from(n);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("New Macro").clicked() {
+                        let new_name = format!("Macro {}", self.macro_bank.macros.len() + 1);
+                        self.macro_bank.macros.push(MacroEntry::new(&new_name));
+                        self.selected_macro = Some(self.macro_bank.macros.len() - 1);
+                    }
+                    if ui.button("Delete").clicked() {
+                        if let Some(idx) = self.selected_macro {
+                            if idx < self.macro_bank.macros.len() {
+                                self.macro_bank.macros.remove(idx);
+                                self.selected_macro = if self.macro_bank.macros.is_empty() {
+                                    None
+                                } else {
+                                    Some(idx.saturating_sub(1))
+                                };
+                            }
+                        }
+                    }
+                });
+            });
+
+            ui.separator();
+
+            // Column 2: Macro Content / Sequence Timeline
+            ui.vertical(|ui| {
+                ui.set_width(col2_w);
+                ui.label(RichText::new("Macro Sequence Timeline").strong());
+                ui.add_space(4.0);
+
+                let delay_ms = match self.macro_timing_mode {
+                    0 => 50,
+                    1 => self.macro_custom_delay_ms.clamp(10, 2550),
+                    _ => 10,
+                };
+
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(col2_w - 16.0);
+                    if let Some(idx) = self.selected_macro {
+                        if let Some(macro_item) = self.macro_bank.macros.get_mut(idx) {
+                            ui.horizontal(|ui| {
+                                ui.label("Name:");
+                                ui.text_edit_singleline(&mut macro_item.name);
+                            });
+                            ui.separator();
+
+                            if macro_item.actions.is_empty() {
+                                ui.label(
+                                    RichText::new("(Empty sequence — add steps below)")
+                                        .small()
+                                        .color(pal.text_secondary),
+                                );
+                            } else {
+                                let mut to_remove = None;
+                                for (step_idx, action) in macro_item.actions.iter_mut().enumerate()
+                                {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("{}.", step_idx + 1))
+                                                .monospace()
+                                                .color(pal.accent),
+                                        );
+                                        match action {
+                                            MacroAction::MouseDown(btn) => {
+                                                ui.label(format!("Mouse Down [{:?}]", btn));
+                                            }
+                                            MacroAction::MouseUp(btn) => {
+                                                ui.label(format!("Mouse Up [{:?}]", btn));
+                                            }
+                                            MacroAction::KeyDown(k) => {
+                                                ui.label(format!(
+                                                    "Key Down [{}]",
+                                                    format_hid_key_name(*k)
+                                                ));
+                                            }
+                                            MacroAction::KeyUp(k) => {
+                                                ui.label(format!(
+                                                    "Key Up [{}]",
+                                                    format_hid_key_name(*k)
+                                                ));
+                                            }
+                                            MacroAction::ModifierDown(m) => {
+                                                ui.label(format!("Modifier Down [{:?}]", m));
+                                            }
+                                            MacroAction::ModifierUp(m) => {
+                                                ui.label(format!("Modifier Up [{:?}]", m));
+                                            }
+                                            MacroAction::Delay(ms) => {
+                                                ui.label("Delay:");
+                                                ui.add(
+                                                    egui::DragValue::new(ms)
+                                                        .suffix(" ms")
+                                                        .range(10..=2550),
+                                                );
+                                            }
+                                            MacroAction::Loop(c) => {
+                                                ui.label("Loop repeat:");
+                                                ui.add(egui::DragValue::new(c).range(1..=250));
+                                            }
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui.small_button("X").clicked() {
+                                                    to_remove = Some(step_idx);
+                                                }
+                                            },
+                                        );
+                                    });
+                                }
+                                if let Some(rem_idx) = to_remove {
+                                    macro_item.actions.remove(rem_idx);
+                                }
+                            }
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "(Select or create a macro from the library on the left)",
+                            )
+                            .color(pal.text_secondary),
+                        );
+                    }
+                });
+
+                ui.add_space(6.0);
+                if let Some(idx) = self.selected_macro {
+                    if let Some(macro_item) = self.macro_bank.macros.get_mut(idx) {
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("macro_key_picker")
+                                .selected_text(format_hid_key_name(self.macro_key_select))
+                                .width(100.0)
+                                .show_ui(ui, |ui| {
+                                    for &k in KEY_CHOICES {
+                                        ui.selectable_value(
+                                            &mut self.macro_key_select,
+                                            k,
+                                            format_hid_key_name(k),
+                                        );
+                                    }
+                                });
+                            if ui.button("+ Add Key").clicked() {
+                                macro_item
+                                    .actions
+                                    .push(MacroAction::KeyDown(self.macro_key_select));
+                                macro_item.actions.push(MacroAction::Delay(delay_ms));
+                                macro_item
+                                    .actions
+                                    .push(MacroAction::KeyUp(self.macro_key_select));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("macro_mouse_picker")
+                                .selected_text(format!("{:?}", self.macro_mouse_select))
+                                .width(100.0)
+                                .show_ui(ui, |ui| {
+                                    for btn in [
+                                        MouseButton::Left,
+                                        MouseButton::Right,
+                                        MouseButton::Middle,
+                                        MouseButton::Forward,
+                                        MouseButton::Backward,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.macro_mouse_select,
+                                            btn,
+                                            format!("{btn:?}"),
+                                        );
+                                    }
+                                });
+                            if ui.button("+ Add Click").clicked() {
+                                macro_item
+                                    .actions
+                                    .push(MacroAction::MouseDown(self.macro_mouse_select));
+                                macro_item.actions.push(MacroAction::Delay(delay_ms));
+                                macro_item
+                                    .actions
+                                    .push(MacroAction::MouseUp(self.macro_mouse_select));
+                            }
+                            if ui.button("+ Add Delay").clicked() {
+                                macro_item.actions.push(MacroAction::Delay(delay_ms));
+                            }
+                        });
+                    }
+                }
+            });
+
+            ui.separator();
+
+            // Column 3: Execution & Storage Options
+            ui.vertical(|ui| {
+                ui.set_width(col3_w);
+                ui.label(RichText::new("Execution & Storage").strong());
+                ui.add_space(4.0);
+
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(col3_w - 16.0);
+                    ui.label("Playback Mode:");
+                    let mut loop_changed = false;
+                    if ui
+                        .radio_value(&mut self.macro_loop_mode, 0, "Play Once")
+                        .changed()
+                    {
+                        loop_changed = true;
+                    }
+                    if ui
+                        .radio_value(&mut self.macro_loop_mode, 1, "Hold Until Released")
+                        .changed()
+                    {
+                        loop_changed = true;
+                    }
+                    if ui
+                        .radio_value(&mut self.macro_loop_mode, 2, "Repeat N Times")
+                        .changed()
+                    {
+                        loop_changed = true;
+                    }
+                    if ui
+                        .radio_value(&mut self.macro_loop_mode, 3, "Stop on Next Key")
+                        .changed()
+                    {
+                        loop_changed = true;
+                    }
+                    if self.macro_loop_mode == 2 {
+                        ui.horizontal(|ui| {
+                            ui.label("Times:");
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut self.macro_repeat_count)
+                                        .range(1..=250),
+                                )
+                                .changed()
+                            {
+                                loop_changed = true;
+                            }
+                        });
+                    }
+
+                    if loop_changed {
+                        if let Some(idx) = self.selected_macro {
+                            if let Some(m) = self.macro_bank.macros.get_mut(idx) {
+                                m.cycle_mode = match self.macro_loop_mode {
+                                    1 => MacroCycleMode::HoldToRepeat,
+                                    2 => MacroCycleMode::RepeatCount(
+                                        self.macro_repeat_count.clamp(1, 250) as u8,
+                                    ),
+                                    3 => MacroCycleMode::ReleaseStop,
+                                    _ => MacroCycleMode::RepeatCount(1),
+                                };
+                            }
+                        }
+                    }
+
+                    ui.add_space(10.0);
+                    ui.label("Default Step Timing:");
+                    ui.radio_value(&mut self.macro_timing_mode, 0, "Default (50ms)");
+                    ui.radio_value(&mut self.macro_timing_mode, 1, "Custom Delay");
+                    if self.macro_timing_mode == 1 {
+                        ui.horizontal(|ui| {
+                            ui.label("Step ms:");
+                            ui.add(
+                                egui::DragValue::new(&mut self.macro_custom_delay_ms)
+                                    .suffix(" ms")
+                                    .range(10..=2550),
+                            );
+                        });
+                    }
+                    ui.radio_value(&mut self.macro_timing_mode, 2, "Fastest (10ms tick)");
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    if ui.button("Sync to Mouse Profile").clicked() {
+                        match pack_macros_to_profile(&self.macro_bank, &mut self.profile.raw) {
+                            Ok(placements) => {
+                                self.profile.recalculate_checksums();
+                                self.save_to_cached_profile();
+                                self.status_message = format!(
+                                    "Packed {} macro(s) into EEPROM 0x01F0..0x03EF.",
+                                    placements.len()
+                                );
+                            }
+                            Err(e) => {
+                                self.status_message = format!("Macro pack warning: {e}");
+                            }
+                        }
+                    }
+
+                    ui.add_space(6.0);
+                    if ui.button("Save Macro Bank to Disk").clicked() {
+                        let macro_path = self.config.cache_dir().join("macros.bin");
+                        if let Err(e) = self.macro_bank.save_file(&macro_path) {
+                            self.status_message = format!("Failed to save macro bank: {e}");
+                        } else {
+                            self.status_message = format!(
+                                "Macro bank saved to disk ({} macros).",
+                                self.macro_bank.macros.len()
+                            );
+                        }
+                    }
+                });
+            });
+        });
+    }
+}

@@ -155,7 +155,7 @@ Checksum = (Sum_of_bytes ^ 0x5A) & 0xFF
 
 ### Real-Time GUI Keybinding & Hardware Flash Pipeline
 1. **Mode Synchronized Rebinding**: Sunplus SPCP6651B MCU maintains dual button tables (`0x00C0` Office and `0x00F1` Gaming), steered by Mode Byte `0x00A4` (`0x00` Office, `0x01` Gaming). To ensure physical hardware buttons never become unresponsive if an internal mode toggle occurs (e.g. via Fn/Mode switch keys), custom keybindings applied in GUI are synchronized to both tables and `0x00A4` is explicitly set to active mode.
-2. **Current transport**: `src/device.rs` combines `0x05` direct writes and segmented `0x07`/`0x41` streams. It sends no explicit final `0x0D` or `0x0E`.
+2. **Current transport**: `crates/em624-driver/src/device.rs` combines `0x40 0x05` direct register writes, segmented `0x07`/`0x41` streams, live `0x00A4` mode reload (`0x0F -> mode`), LED footer commit (`0x40 0x01 0x07 0xB4 0x30 0x00 0x00 0x00`), and `[0x10, msb, lsb, 0x00]` EEPROM macro button records (`0x01F0..0x03EF`). Both `em624-config` and `em624-cli` communicate with `em624-driver` via OS-native local IPC (Unix Domain Socket on Unix / Named Pipe on Windows) with direct-USB fallback and zero web protocols.
 
 ---
 
@@ -169,9 +169,9 @@ If the mouse buttons or scroll wheel become unresponsive after flashing a custom
 3. Plug the mouse back in. The Sunplus MCU reboots from persistent flash.
 
 ### Option B: Restore Default Working Profile via CLI
-Open PowerShell in the workspace and execute:
-```powershell
-cargo run -- apply-profile exampleProfiles/DailyUse.em624
+Run in the workspace or from a release package:
+```bash
+em624-cli apply-profile exampleProfiles/DailyUse.em624
 ```
 *`DailyUse.bin` contains standard 1:1 mouse button mappings (Left, Right, Middle, Back, Forward, DPI Switch).*
 
@@ -184,18 +184,15 @@ cargo run -- apply-profile exampleProfiles/DailyUse.em624
 
 ## 7. Rust Driver Workspace & Tooling Reference
 
-- `Cargo.toml`: Package configuration with `hidapi`, `clap`, `serde`.
-- `src/device.rs`: USB HID interface handling, endpoint discovery, feature report transfer.
-- `src/profile.rs`: 2048-byte binary profile parser, button table validator (`is_button_table_valid`), and sanitization engine (`sanitize_buttons`).
-- `src/main.rs`: CLI subcommands:
-  - `list`: Enumerates HID devices and highlights candidate mice.
-  - `inspect-profile <file.bin>`: Decodes DPI stages, colors, and validates button safety.
-  - `apply-profile [--safe-buttons] <file.bin>`: Flashes profile to mouse memory (auto-repairs broken buttons by default).
-  - `read-profile <out.bin>`: Reads current 2048-byte profile from mouse memory.
-  - `fix-profile <file.bin> [-o out.bin]`: Repairs a profile file in place while preserving custom DPI and RGB colors.
-  - `repair-profiles [dir]`: Scans an entire directory of profiles and repairs broken button tables in batch.
+- `Cargo.toml`: 3-crate Cargo workspace (`crates/em624-driver`, `crates/em624-cli`, `crates/em624-config`).
+- `crates/em624-driver` (`em624-driver`): USB HID transport (`device.rs`, `protocol.rs`), 2048-byte profile & checksum codec (`profile.rs`), macro bytecode compiler/packer (`macro_engine.rs`), Linux USB reset (`usb_reset.rs`), OS native helpers (`platform/`), local OS IPC daemon/client (`ipc.rs`, `client.rs`).
+- `crates/em624-cli` (`em624-cli`): Full CLI configurator and embedded diagnostic suite (`diag <list|probe|inspect|diff|simulate-buttons|capture|suite>`) with full feature parity (`apply-profile`, `read-profile`, `inspect-profile`, `fix-profile`, `repair-profiles`, `set-mode`, `set-polling`, `set-dpi`, `set-led`, `set-fire`, `rebind`, `macro`, `os-mouse`, `listen`, `driver-status`, `reset-usb`).
+- `crates/em624-config` (`em624-config`): OpenMouse-inspired native `eframe`/`glow` desktop GUI connected to `em624-driver` via `DriverClient` (OS local IPC with direct-USB fallback).
+- `assets/`: Tracked application UI assets (`em624.ico`, `fonts/`, `damouse.png`, `screenshotOG/`).
+- `reversed-shit/`: Gitignored extracted PE resources (bitmaps, cursor groups, dialogs, RCDATA, strings) and `decompiled_delphi/` from stock `EM624 Mouse.exe` (moved out of `assets/`).
+- `markdowns/`: Non-agent-crucial documentation (`BUTTON_SPEC.md`, `LINUX.md`, `MIGRATION.md`); root retains `AGENTS.md`, `PLAN.md`, `README.md`, `TODO.md`.
 - `scripts/probe_windows.ps1`: Zero-dependency PowerShell script for device discovery.
-- `em624.pcap`: USBPcap trace confirming USB protocol packet exchange.
+- `em624.pcap` / `em624-stock-apply.pcapng`: USBPcap traces confirming USB protocol packet exchange.
 
 ---
 
@@ -203,7 +200,7 @@ cargo run -- apply-profile exampleProfiles/DailyUse.em624
 
 ### Verified Functionality
 - [x] Stock full-profile branch, stream writer, and control/chunk builders recovered from the Delphi executable.
-- [x] Extracted 497 assets (`assets/` containing bitmaps, cursor groups, dialogs, INI, and RCDATA).
+- [x] Extracted 497 PE resources (`reversed-shit/` containing bitmaps, cursor groups, dialogs, INI, RCDATA, and `decompiled_delphi/`, moved from `assets/`).
 - [x] Identified Sunplus MCU VID (`0x1BCF`) and PID (`0x08B8`).
 - [x] Matched `0x40` and `0x41` Feature report framing to the attached mouse descriptor.
 - [x] Isolated vendor configuration interface on `Page 0xFF00, Usage 0x01` (`MI_01&Col04`).
@@ -214,13 +211,15 @@ cargo run -- apply-profile exampleProfiles/DailyUse.em624
 - [x] Reverse-engineered exact Sunplus checksum algorithm: `(sum ^ 0x5a) & 0xff` across 5 sectors.
 - [x] Implemented `--buttons standard` and `--buttons keep` with live profile verification.
 - [x] Built Windows Raw Input hardware packet sniffer (`listen` subcommand).
-- [x] Reverse-engineered EEPROM macro bytecode format and instruction set (`src/macro_engine.rs`).
+- [x] Reverse-engineered EEPROM macro bytecode format, `0x01F0..0x03EF` packed table, and `[0x10, msb, lsb, 0x00]` button bindings (`crates/em624-driver/src/macro_engine.rs`).
+- [x] Reverse-engineered Fire Key registers (`0x0124..0x012C`), live `0x00A4` mode reload (`0x0F -> mode`), and LED footer commit (`0x40 0x01 0x07 0xB4 0x30 0x00 0x00 0x00`).
+- [x] Split architecture into 3 binaries (`em624-driver`, `em624-cli` with embedded `diag`, `em624-config`) over OS local IPC with zero web protocols.
 - [x] Created Linux non-root udev rules installer (`scripts/install_udev.sh`).
 
 ---
 
 ## 9. Next Milestones & Future Inspirations
-- [ ] **UI/UX Redesign & Inspiration from OpenMouse**: Adopt modern, modular UI architecture and design inspiration from [OpenMouse-Project](https://github.com/OpenMouse-Project) (visual component hierarchy, hardware topology canvas, real-time sensor latency and motion telemetry displays).
+- [x] **OpenMouse-Inspired 3-Component Architecture**: Separated `em624-driver`, `em624-config`, and `em624-cli` with embedded diagnostics (`em624-cli diag`).
 - [ ] Trace Lift-Off Distance (LOD) and hardware angle-snapping register offsets in SPCP6662 DSP.
 - [ ] Package cross-platform AppImage bundle for Linux desktop distributions.
 
@@ -246,13 +245,13 @@ Whenever new features, UI controls, hardware registers, or driver modules are ad
 ### 3. Binary Size & Compiler Optimizations
 - **Release Profile**: Retain `opt-level = 3`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, and `strip = true` in `Cargo.toml`. The compiled release binary must not exceed 5 MB.
 - **Zero Webview Overhead**: Maintain 100% native offline Rust execution (`eframe`/`glow`). Do not add Electron, CEF, Webview2, or external JavaScript/Node runtimes to the desktop client.
-- **No Markdown Files in Shipped Packages**: Shipped `.zip` distribution bundles (`em624-windows-x64.zip`, `em624-linux-x64.zip`) must NEVER include `.md` documentation files (such as `README.md`, `LINUX.md`, `MIGRATION.md`, `BUTTON_SPEC.md`, `PLAN.md`, etc.). Distribution archives must contain exclusively the standalone binary (`em624.exe`/`em624`), `exampleProfiles/`, and `LICENSE`.
+- **No Markdown Files or Example Profiles in Shipped Packages**: Shipped `.zip` distribution bundles (`em624-windows-x64.zip`, `em624-windows-arm64.zip`, `em624-linux-x64.zip`) must NEVER include `.md` documentation files (such as `README.md`, `LINUX.md`, `MIGRATION.md`, `BUTTON_SPEC.md`, `PLAN.md`, etc.) or `exampleProfiles/`. Distribution archives must contain exclusively the three standalone binaries (`em624-driver`, `em624-config`, `em624-cli`, with `.exe` on Windows) and `LICENSE`.
 
 ### 5. Profile & File Immutability Rules
 - **NEVER EVER modify `exampleProfiles/*.bin`**: The `.bin` profile files are the user's authentic daily hardware reference profiles. Treat all `.bin` files as strictly read-only.
 - All driver mutations, fixes, exports, or test profiles must target `.em624` files or temporary paths, never altering `exampleProfiles/*.bin`.
 
 ### 6. Verification & Quality Gates
-- **Format & Lint**: Every commit must pass `/mnt/c/Users/Aretzera/.cargo/bin/cargo.exe fmt --check` and `cargo clippy --all-targets -- -D warnings` with zero warnings.
-- **Automated Tests**: Maintain unit tests covering checksum formulas, packet framing, and macro bytecodes.
+- **Format & Lint**: Every commit must pass `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` with zero warnings.
+- **Automated Tests**: Maintain unit tests (`cargo test --workspace --locked`) covering checksum formulas, packet framing, IPC roundtrips, CLI parsing, and macro bytecodes.
 - **Cross-Platform CI**: Ensure both Windows and Linux GitHub Actions runners complete with green build and packaging checks.

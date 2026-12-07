@@ -11,10 +11,7 @@ target/
 
 # Proprietary Extracted Assets & Decompiled Binaries
 extracted/
-assets/*
-!assets/em624.ico
-!assets/fonts/
-!assets/fonts/**
+reversed-shit/
 extracted_assets/
 
 # Packet Captures
@@ -53,6 +50,3 @@ logs/
 /.pi/
 /graphify-out/
 /.cocoindex_code/
-Cargo.lock
-Cargo.lock
-Cargo.lock
