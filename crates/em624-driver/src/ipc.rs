@@ -360,6 +360,20 @@ pub fn serve_ipc(endpoint: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn ipc_cursor_ping_roundtrip() {
+        let req_line = format!("{}\n", serde_json::to_string(&IpcRequest::Ping).unwrap());
+        let mut reader = BufReader::new(std::io::Cursor::new(req_line.into_bytes()));
+        let mut out = Vec::new();
+        let lock = Arc::new(Mutex::new(()));
+        process_line(&mut reader, &mut out, &lock).unwrap();
+        let resp: IpcResponse = serde_json::from_slice(&out).unwrap();
+        match resp {
+            IpcResponse::Pong { version } => assert_eq!(version, env!("CARGO_PKG_VERSION")),
+            other => panic!("Unexpected cursor ping response: {other:?}"),
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn unix_ipc_ping_and_status_roundtrip() {
