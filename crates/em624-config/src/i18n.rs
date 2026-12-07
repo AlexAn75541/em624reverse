@@ -518,13 +518,4 @@ impl Strings {
             Language::Vietnamese => "Kích thước rộng (1120 x 740)",
         }
     }
-
-    pub fn macro_guide_settings_toggle(lang: Language) -> &'static str {
-        match lang {
-            Language::English => "Disable Macro Manager Guiding UI Widgets (Minimalist View)",
-            Language::Vietnamese => {
-                "Vô hiệu hóa tiện ích hướng dẫn trong Trình quản lý Macro (Giao diện tối giản)"
-            }
-        }
-    }
 }

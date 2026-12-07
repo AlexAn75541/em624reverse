@@ -59,8 +59,6 @@ pub struct AppConfig {
     pub custom_font_name: Option<String>,
     #[serde(default)]
     pub free_window_resize: bool,
-    #[serde(default)]
-    pub disable_macro_guide: bool,
 }
 
 impl Default for AppConfig {
@@ -76,7 +74,6 @@ impl Default for AppConfig {
             show_mode_switcher: false,
             custom_font_name: None,
             free_window_resize: false,
-            disable_macro_guide: true,
         }
     }
 }

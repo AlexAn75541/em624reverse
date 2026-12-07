@@ -57,6 +57,12 @@ impl Em624App {
         let col3_w = (total_w - col1_w - col2_w - 28.0).max(200.0);
 
         // No hardcoded height clamps: columns expand naturally inside outer ScrollArea::both()
+        let card_frame = egui::Frame::NONE
+            .fill(pal.card_bg)
+            .stroke(egui::Stroke::new(1.0, pal.card_border))
+            .corner_radius(8.0)
+            .inner_margin(10);
+
         ui.horizontal_top(|ui| {
             // Column 1: Macro Library
             ui.vertical(|ui| {
@@ -64,7 +70,7 @@ impl Em624App {
                 ui.label(RichText::new("Macro Library").strong());
                 ui.add_space(4.0);
 
-                egui::Frame::group(ui.style()).show(ui, |ui| {
+                card_frame.show(ui, |ui| {
                     ui.set_min_width(col1_w - 16.0);
                     if self.macro_bank.macros.is_empty() {
                         ui.label(
@@ -127,7 +133,7 @@ impl Em624App {
                     _ => 10,
                 };
 
-                egui::Frame::group(ui.style()).show(ui, |ui| {
+                card_frame.show(ui, |ui| {
                     ui.set_min_width(col2_w - 16.0);
                     if let Some(idx) = self.selected_macro {
                         if let Some(macro_item) = self.macro_bank.macros.get_mut(idx) {
@@ -139,7 +145,7 @@ impl Em624App {
 
                             if macro_item.actions.is_empty() {
                                 ui.label(
-                                    RichText::new("(Empty sequence — add steps below)")
+                                    RichText::new("(Empty sequence)")
                                         .small()
                                         .color(pal.text_secondary),
                                 );
@@ -208,10 +214,9 @@ impl Em624App {
                         }
                     } else {
                         ui.label(
-                            RichText::new(
-                                "(Select or create a macro from the library on the left)",
-                            )
-                            .color(pal.text_secondary),
+                            RichText::new("(No macro selected)")
+                                .small()
+                                .color(pal.text_secondary),
                         );
                     }
                 });
@@ -287,7 +292,7 @@ impl Em624App {
                 ui.label(RichText::new("Execution & Storage").strong());
                 ui.add_space(4.0);
 
-                egui::Frame::group(ui.style()).show(ui, |ui| {
+                card_frame.show(ui, |ui| {
                     ui.set_min_width(col3_w - 16.0);
                     ui.label("Playback Mode:");
                     let mut loop_changed = false;

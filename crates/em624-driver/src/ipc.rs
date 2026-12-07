@@ -183,7 +183,7 @@ fn handle_request_inner(req: IpcRequest) -> Result<IpcResponse> {
             }
             #[cfg(not(target_os = "linux"))]
             {
-                bail!("USB bus reset is Linux-only")
+                anyhow::bail!("USB bus reset is Linux-only")
             }
         }
     }
