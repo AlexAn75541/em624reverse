@@ -1,18 +1,18 @@
-# TODO
+# Project status
 
-Open work and honest status. Nothing is marked hardware-verified unless it was confirmed by captured packets, a readback diff and observation on the mouse.
+This page tracks open work. See the [manual](docs/manual/README.md) for usage and [reverse-engineering history](markdowns/HISTORY.md) for earlier observations. Hardware verification requires captured packets, a readback diff, and observed mouse behavior.
 
-## Working
+## Implemented
 
 - Three-binary workspace (`em624-driver`, `em624-cli`, `em624-config`) over local IPC with direct-USB fallback.
-- 2048-byte profile codec. The 5-sector checksum `(sum ^ 0x5A) & 0xFF` matches all reference `.bin` files.
+- 2048-byte profile codec with five checksummed sectors. Checksums are validated against reference dumps; that does not verify live hardware writes.
 - Release CI builds `linux-x64`, `windows-x64`, `windows-arm64` zips (three binaries plus `LICENSE`).
 - CLI: `telemetry`, `listen`, `diag`, `log-viewer`, profile and device commands.
 - Debug logger writing to `em624/.logs/debug.log`.
 
 ## Needs verification on real hardware
 
-Items marked `[UNFINISHED]` in the GUI.
+Polling rate and Fire Key are explicitly marked `[UNFINISHED]` in the GUI. The other checks below also need hardware evidence.
 
 1. **Button bindings**
    - Confirm bindings take effect after `Flash to Mouse` and after `Replug USB`.
@@ -23,7 +23,7 @@ Items marked `[UNFINISHED]` in the GUI.
 3. **Polling rate**
    - Changing it has no measurable effect so far. Test whether the MCU needs `0x40 0x0E` (`em624-cli diag test-commit0e`), a USB replug, or another register. Measure with `em624-cli telemetry --seconds 5`.
 4. **Fire key**
-   - The driver writes `0x0124..0x012C`. Diff stock-app writes (`0x0122..0x012D`, `0x0130..0x01D7`) with `em624-cli diag diff`.
+   - Fire Key fields are staged at `0x0124..0x012C`. Diff stock-app writes (`0x0122..0x012D`, `0x0130..0x01D7`) with `em624-cli diag diff`.
 5. **OS pointer and wheel speed**
    - Test sliders, pointer precision, double-click speed and scroll lines on a Windows 11 session.
 6. **USB soft replug**

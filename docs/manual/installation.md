@@ -4,13 +4,13 @@ The project ships three binaries: `em624-config` (GUI), `em624-cli`, and `em624-
 
 ## Pre-built packages
 
-CI publishes pre-releases from the `new-version` branch on [GitHub Releases](https://github.com/AlexAn75541/em624reverse/releases):
+Download the package for your platform from [GitHub Releases](https://github.com/AlexAn75541/em624reverse/releases). CI publishes tagged releases and pre-releases from `new-version`:
 
 - `em624-windows-x64.zip`
 - `em624-windows-arm64.zip`
 - `em624-linux-x64.zip`
 
-Each archive holds the three binaries and `LICENSE`. Extract it anywhere and run `em624-config` (`em624-config.exe` on Windows). These are pre-release builds.
+Each archive holds the three binaries and `LICENSE`. Extract it anywhere and run `em624-config` (`em624-config.exe` on Windows).
 
 ## Build from source
 
@@ -19,7 +19,7 @@ Install a Rust toolchain, then:
 ```bash
 git clone https://github.com/AlexAn75541/em624reverse.git
 cd em624reverse
-cargo build --workspace --release
+cargo build --workspace --release --locked
 ```
 
 Binaries are in `target/release/`.
@@ -33,11 +33,11 @@ sudo apt-get install -y libudev-dev pkg-config libx11-dev libxcursor-dev \
   libxrandr-dev libxi-dev libasound2-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev
 ```
 
-Other distributions need equivalent packages. See `markdowns/LINUX.md` in the repository.
+Other distributions need equivalent packages. See the [Linux notes](https://github.com/AlexAn75541/em624reverse/blob/main/markdowns/LINUX.md).
 
 ## Linux USB permissions
 
-Without a udev rule, the vendor HID interface needs root. Install the rule from the repository:
+If your user cannot open the vendor HID interface, install the project’s udev rule from the repository. The script changes system configuration and grants all local users access to this VID/PID (`0666`); review it first on shared machines:
 
 ```bash
 sudo bash scripts/install_udev.sh
@@ -52,7 +52,7 @@ em624-cli list
 em624-cli driver-status
 ```
 
-`list` prints HID devices and highlights `1BCF:08B8`. `driver-status` queries a running `em624-driver` and fails if no daemon is running. The CLI does not need the daemon: pass `--direct` to skip IPC (see [CLI reference](cli-reference.md)).
+`list` prints HID devices and highlights `1BCF:08B8`. `driver-status` checks the optional daemon, not USB access; a failure is expected if the daemon is not running. The CLI does not need the daemon: pass `--direct` to skip IPC (see [CLI reference](cli-reference.md)).
 
 ## Data directory
 

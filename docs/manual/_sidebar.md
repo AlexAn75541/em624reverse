@@ -1,17 +1,17 @@
 * [Overview](README.md)
 
 * **Setup and use**
-  * [Installation and Linux udev](installation.md)
-  * [DPI, lighting, and button setup](configuration.md)
+  * [Installation](installation.md)
+  * [Configuration](configuration.md)
   * [Typography](typography.md)
   * [Window sizing](window-sizing.md)
   * [Troubleshooting and recovery](troubleshooting.md)
   * [FAQ](faq.md)
+  * [Command-line reference](cli-reference.md)
 
 * **Technical reference**
-  * [Driver internals](driver-internals.md)
+  * [Architecture](driver-internals.md)
   * [Hardware](hardware.md)
   * [USB HID protocol](protocol.md)
   * [Onboard profile format](memory-map.md)
   * [Macro bytecode](macros.md)
-  * [Command-line reference](cli-reference.md)

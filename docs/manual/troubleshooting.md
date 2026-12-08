@@ -37,7 +37,7 @@ Recovery:
 A Windows error `0x0000001F` or Linux `-EPIPE` during a write does not tell you whether the write worked. The stock app sends `0x0E` after a full-profile stream; the current Rust path does not (see [protocol](protocol.md#stock-and-rust-write-paths)). After an error, replug the mouse and read the profile back:
 
 ```bash
-em624-cli read-profile readback.bin
+em624-cli read-profile readback.em624
 ```
 
 Compare it with what you intended to write. Persistence after a power cycle is unverified.
@@ -54,7 +54,7 @@ Then check with `em624-cli list`. See [Installation](installation.md).
 
 ## Polling rate or Fire Key does not seem to apply
 
-Both features are marked `[UNFINISHED]` in the GUI. After flashing, use `Replug USB`, and verify the real rate with `em624-cli telemetry`.
+Both features are marked `[UNFINISHED]` in the GUI. For polling rate, use `Replug USB` after flashing and measure with `em624-cli telemetry`. For Fire Key, test the bound button separately; the polling measurement cannot verify burst behavior.
 
 ## Debug logs
 

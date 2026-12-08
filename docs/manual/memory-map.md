@@ -1,8 +1,6 @@
 # 2048-Byte Profile Memory Map
 
-Layout of the 2048-byte profile (`.bin` / `.em624`) and of the MCU memory read with `0x40 0x09`. Offsets below are what `crates/em624-driver/src/profile.rs` reads and writes.
-
-> **Code vs AGENTS.md.** AGENTS.md section 4 lists several fields at other offsets (active-stage mask at `0x0004`, LED speed/brightness/mode at `0x0007`/`0x0008`/`0x0018`, DPI colors at `0x003C`, 4 bytes per stage). The driver uses the offsets in this chapter, and its unit tests run against the example profiles. The older offsets are not used by the driver and are not documented as fact here. Confidence labels: **[Code]** = implemented and exercised by tests or by flashing; **[Unverified]** = not confirmed on hardware.
+The 2,048-byte profile (`.bin` or `.em624`) uses offsets relative to the start of the image. The source of truth for decoded fields is `crates/em624-driver/src/profile.rs`. **[Code]** describes what the driver reads or writes; **[Unverified]** marks interpretations not confirmed on hardware.
 
 ---
 
@@ -84,7 +82,7 @@ LED footer written with its own `0x07` stream. `VERIFIED_FOOTER` (`07 04 00 00 0
 
 ## Button tables
 
-Two tables of 12 records x 4 bytes: Office at `0x00C0`, Gaming at `0x00F1`. Record at `table + 4*(slot-1)`. Record format, slot-to-button mapping, and type codes: [BUTTON_SPEC.md](../../markdowns/BUTTON_SPEC.md) and [hardware.md](hardware.md).
+Two tables of 12 records x 4 bytes: Office at `0x00C0`, Gaming at `0x00F1`. Record at `table + 4*(slot-1)`. Record format, slot-to-button mapping, and type codes: [BUTTON_SPEC.md](https://github.com/AlexAn75541/em624reverse/blob/main/markdowns/BUTTON_SPEC.md) and [hardware.md](hardware.md).
 
 `apply_standard_buttons` copies the factory table (`STANDARD_BUTTON_TABLE`) into both tables and sets `0x00A4 = 0x01`.
 `set_button_binding` writes one slot to both tables; `set_mode_button_binding` writes one table.

@@ -27,7 +27,7 @@ The profile holds 12 four-byte button records per mode. The slot order is not th
 | 9 | Button 7, DPI- (top back) | `09 02 00 00` |
 | 10-12 | Unused | `00 00 00 00` |
 
-See [BUTTON_SPEC.md](../../markdowns/BUTTON_SPEC.md) for the record format.
+See [BUTTON_SPEC.md](https://github.com/AlexAn75541/em624reverse/blob/main/markdowns/BUTTON_SPEC.md) for the record format.
 
 ---
 
@@ -72,7 +72,7 @@ idx: 0   1   2   3   4    5    6    7    8    9    10   11   12   13    14
 dpi: 200 400 600 800 1000 1200 1600 2000 2400 3200 4800 6400 8000 10000 12000
 ```
 
-AGENTS.md lists 14 steps ending at 10000. The code, the `--level 0..=14` CLI check, and `clamp_dpi_nibbles` (max nibble 14) use 15 steps including 12000; this chapter follows the code. The table comes from the stock app's DFM strings. Whether every step is accepted by the sensor is **[Unverified]**.
+The table comes from the stock app’s DFM strings. The CLI uses indices `0..=14`. Whether the sensor accepts every step is **[Unverified]**.
 
 Each stage stores its step index as one nibble in `0x002C..0x002E` (see [memory-map.md](memory-map.md)). Up to 6 stages exist; the active stage count is stored at `0x002B` as `count - 1`, and the current stage at `0x00A6` (low 3 bits). A nibble above 14 reads back as 8000 in the parsed view (`refresh_stages`).
 

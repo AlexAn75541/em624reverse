@@ -11,7 +11,7 @@ The stock utility is `EM624 Mouse.exe` (window title "SPCP665x 005A Gaming Mouse
 | Register `0x03F9` | Stock profiles may carry bit `0x80` (button lockout) | Cleared when converting or applying |
 | Live read | None | `probe`, `read-profile` |
 
-Flash persistence is unverified in both cases when using this project. See [Troubleshooting](docs/manual/troubleshooting.md).
+Flash persistence is unverified in both cases when using this project. See [Troubleshooting](../docs/manual/troubleshooting.md).
 
 ## Convert stock profiles
 

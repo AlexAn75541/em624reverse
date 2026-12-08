@@ -1,6 +1,6 @@
 # CLI Command Reference (`em624-cli`)
 
-`em624-cli` provides complete headless device configuration, profile inspection/conversion, live telemetry & system checks, and hardware diagnostics over `em624-driver` local IPC (with automatic direct USB HID fallback).
+Use `em624-cli` to inspect profiles offline, configure the mouse, or collect diagnostics. Device requests use local IPC when available, falling back to direct USB HID on transport errors. See [Architecture](driver-internals.md) for the fallback boundary. Run `em624-cli <command> --help` for exact options.
 
 Global flags available on every command:
 - `--direct`: Bypass `em624-driver` local IPC and communicate directly with USB HID.
@@ -17,17 +17,17 @@ driver-status     Query em624-driver IPC daemon and connected mouse status
 list              Enumerate all connected USB HID devices (highlights 1BCF:08B8)
 inspect-profile   Decode a 2048-byte .bin or .em624 profile file and check 5 checksums
 apply-profile     Flash a 2048-byte profile (.em624 or .bin) to mouse hardware
-read-profile      Dump active 2048-byte profile from mouse EEPROM
+read-profile      Save the device's current 2048-byte profile
 probe             Live probe of connected mouse hardware state
 convert-profile   Repair/convert a .bin profile to safe .em624 (never touches *.bin)
 convert-all       Batch-convert all .bin profiles in a directory to .em624
 fix-orientation   Enforce 180-deg SPCP6662 sensor orientation (0x0006 = 0x7F)
 export            Export a 2048-byte stock-compatible .bin file
 set-mode          Switch active mode ('gaming' | 'office') offline or live
-set-polling       Configure USB polling rate (125 | 250 | 500 | 1000 Hz)
+set-polling       Set profile polling rate (125 | 250 | 500 | 1000 Hz; hardware effect unverified)
 set-dpi           Configure DPI stages, calibrated levels (0..=14), RGB colors
 set-led           Configure LED mode, speed (1..=8), and brightness (full | half)
-set-fire          Configure Fire Key burst count & interval (Modes 1..=3)
+set-fire          Set Fire Key burst count and interval (modes 1–3; hardware effect unverified)
 rebind            Rebind button slot (1..=12) on --mode both|gaming|office
 macro             Manage macro banks (27,200B) and pack/unpack EEPROM 0x01F0..0x03EF
 os-mouse          Read or apply OS-level pointer speed, precision, double-click, wheel
@@ -40,13 +40,14 @@ diag              Embedded low-level diagnostic suite (list, probe, inspect, dif
 
 ---
 
-## Key Diagnostic & Hardware Verification Examples
+## Examples
 
-### Deep Telemetry & Polling Rate Verification (`telemetry`)
-Runs system/IPC/HID/EEPROM checks, captures raw HID/Raw-Input frames with microsecond timestamps, and computes true Hz (`mean`, `p50`, `p95`, `p99`, `max`, jitter ms), motion counts, click hold durations, peak CPS, and `<4ms` chatter detection:
+### Measure input timing
+
+`telemetry` estimates report rate and jitter from motion events observed by the host. It does not independently verify the USB polling schedule. Keep the mouse moving during the sample.
 
 ```bash
-# Quick non-blocking system, permissions & EEPROM audit only
+# System and device checks without live input capture
 em624-cli --verbose telemetry --no-capture
 
 # 10-second live capture (move mouse + click buttons) and save full raw+converted JSON
@@ -63,13 +64,13 @@ em624-cli reset-usb
 
 ### Profile Inspection, Recovery & Button Rebinding
 ```bash
-# Restore safe default profile
+# Flash the DailyUse reference with standard button assignments (from repo root)
 em624-cli apply-profile exampleProfiles/DailyUse.em624 --buttons standard
 
-# Bind Gaming-mode Forward button (slot 2) to Spacebar without touching Office mode
+# Bind Gaming table slot 2 to Space without editing the Office table
 em624-cli rebind --slot 2 --mode gaming --action key:space --live
 
-# Compare stock-EXE readback vs open-source readback byte-for-byte
-em624-cli diag probe after_stock.em624
-em624-cli diag diff before.em624 after_stock.em624
+# Capture the current profile and compare it with an earlier backup
+em624-cli diag probe after.em624
+em624-cli diag diff before.em624 after.em624
 ```

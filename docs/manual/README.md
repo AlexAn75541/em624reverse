@@ -1,27 +1,13 @@
-# E-DRA EM624 Manual
+# E-DRA EM624 manual
 
-Open-source Rust tools for the E-DRA EM624 wired mouse (USB `1BCF:08B8`). This is a reverse-engineering project, not a vendor product. Some features are unfinished or unverified, and the pages say so.
+Start here for the unofficial Windows and Linux configurator for the E-DRA EM624 wired mouse (USB `1BCF:08B8`).
 
-The workspace builds three programs:
+| If you want to… | Read |
+|---|---|
+| Download, build, or grant Linux USB access | [Installation](installation.md) |
+| Back up the mouse and change its settings | [Configuration](configuration.md) · [CLI reference](cli-reference.md) |
+| Recover from a failed flash or diagnose access | [Troubleshooting](troubleshooting.md) · [FAQ](faq.md) |
+| Understand the code and device I/O | [Architecture](driver-internals.md) · [Hardware](hardware.md) |
+| Decode reports, profiles, or macro data | [USB protocol](protocol.md) · [Profile memory map](memory-map.md) · [Macro bytecode](macros.md) |
 
-- `em624-config`: desktop GUI.
-- `em624-cli`: command-line tool with an embedded `diag` suite.
-- `em624-driver`: optional local daemon. The GUI and CLI talk to it over a Unix socket (Linux) or named pipe (Windows) and fall back to direct USB.
-
-## Setup and use
-
-- [Installation and Linux udev](installation.md)
-- [DPI, lighting, and button setup](configuration.md)
-- [Typography](typography.md)
-- [Window sizing](window-sizing.md)
-- [Troubleshooting and recovery](troubleshooting.md)
-- [Frequently asked questions](faq.md)
-
-## Technical reference
-
-- [Driver internals](driver-internals.md)
-- [Hardware](hardware.md)
-- [USB HID protocol](protocol.md)
-- [Onboard profile format](memory-map.md)
-- [Macro bytecode](macros.md)
-- [Command-line reference](cli-reference.md)
+For app appearance, see [Typography](typography.md) and [Window sizing](window-sizing.md). For evidence and open hardware questions, see the [reverse-engineering history](https://github.com/AlexAn75541/em624reverse/blob/main/markdowns/HISTORY.md) and [project status](https://github.com/AlexAn75541/em624reverse/blob/main/TODO.md).

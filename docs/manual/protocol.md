@@ -10,7 +10,7 @@ Labels: **[Established]** = backed by the stock executable, the USBPcap traces, 
 
 The EM624 (`1BCF:08B8`) exposes a vendor collection on USB interface 1 (`MI_01&Col04` on Windows): Usage Page `0xFF00`, Usage `0x01`. Its descriptor declares two Feature reports (`0x40`, `0x41`; 7 payload bytes plus ID each) and one Input report (`0x42`; 3 payload bytes plus ID). **[Established]** The descriptor gives framing only, not opcode meaning.
 
-Device selection (`Em624Device::find_candidate`): first interface with usage page `0xFF00` or a path containing `&col04`; otherwise interface 1 / `hidraw1`; otherwise the first match. Feature reports sent to other interfaces are not used by the driver.
+Device selection (`Em624Device::find_candidate`) prefers usage page `0xFF00` or a path containing `&col04`. If the vendor collection cannot be identified that way, it falls back to a matching interface 1 / `hidraw1`, then to a VID/PID match. A fallback is not proof that the handle can send configuration reports.
 
 ### Report 0x40: control (8 bytes)
 
@@ -85,7 +85,7 @@ Implemented in `protocol::checksum` / `verify_checksums` and `MouseProfile::reca
 | `0x005b89f0`, `0x005b8ae0` | Call the `0x41` chunk builder at `0x005b7e8c`. |
 | `0x0055c784`-`0x0055c789` | Loads opcode `0x0E` (not `0x0D`), calls `0x005b7e18` with zero payload fields. |
 
-**Current Rust** ([`write_profile_with_progress`](../../crates/em624-driver/src/device.rs)) does not reproduce the stock single stream. Order:
+**Current Rust** ([`write_profile_with_progress`](https://github.com/AlexAn75541/em624reverse/blob/main/crates/em624-driver/src/device.rs)) does not reproduce the stock single stream. Order:
 
 1. `0x40 0x05` register writes, 3 bytes each: `0x0000..0x00A3`, then `0x00A4..0x00BF`.
 2. `0x07`/`0x41` streams: `0x00C0..0x0121`, `0x0122..0x012D`, `0x0130..0x01D7`, `0x01D8..0x03EF`, `0x03F0..0x03FF`, `0x0400..0x07FF`.
