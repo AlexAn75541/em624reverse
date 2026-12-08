@@ -69,6 +69,29 @@ pub fn os_mouse_backend_status() -> &'static str {
     return fallback::os_mouse_backend_status();
 }
 
+pub fn apply_window_sizing_restriction(
+    free_resize: bool,
+    min_w: u32,
+    min_h: u32,
+    scale_factor: f32,
+) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    return windows::apply_window_sizing_restriction(free_resize, min_w, min_h, scale_factor);
+    #[cfg(target_os = "linux")]
+    return linux::apply_window_sizing_restriction(free_resize, min_w, min_h, scale_factor);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    return fallback::apply_window_sizing_restriction(free_resize, min_w, min_h, scale_factor);
+}
+
+pub fn set_native_window_size(client_w: u32, client_h: u32, scale_factor: f32) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    return windows::set_native_window_size(client_w, client_h, scale_factor);
+    #[cfg(target_os = "linux")]
+    return linux::set_native_window_size(client_w, client_h, scale_factor);
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    return fallback::set_native_window_size(client_w, client_h, scale_factor);
+}
+
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]

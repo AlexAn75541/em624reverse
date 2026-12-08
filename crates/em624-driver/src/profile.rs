@@ -16,15 +16,15 @@ pub const OFFICIAL_DPI_STEPS: [u32; 15] = [
 
 /// Standard 12-key button mapping (4 bytes per key, 48 bytes total) from factory firmware.
 pub const STANDARD_BUTTON_TABLE: [u8; 48] = [
-    0x01, 0x01, 0x00, 0x00, // Key 1: Left Click
-    0x01, 0x08, 0x00, 0x02, // Key 2: Forward (Side Button 1)
-    0x06, 0x92, 0x00, 0x1e, // Key 3: Fire Key / Burst
-    0x01, 0x02, 0x00, 0x00, // Key 4: Right Click
-    0x01, 0x10, 0x00, 0x00, // Key 5: Backward (Side Button 2)
-    0x09, 0x01, 0x00, 0x00, // Key 6: Fn / Gaming
-    0x01, 0x04, 0x00, 0x00, // Key 7: Middle Click
-    0x09, 0x00, 0x00, 0x00, // Key 8: Fn / Office
-    0x09, 0x02, 0x00, 0x00, // Key 9: DPI+
+    0x01, 0x01, 0x00, 0x00, // Key 1 (Slot 0): Button 1 - Left Click
+    0x01, 0x08, 0x00, 0x02, // Key 2 (Slot 1): Button 5 - Backward (Side 2 / Rear)
+    0x06, 0x92, 0x00, 0x1e, // Key 3 (Slot 2): Aux Slot 3 - Fire Key / Burst
+    0x01, 0x02, 0x00, 0x00, // Key 4 (Slot 3): Button 2 - Right Click
+    0x01, 0x10, 0x00, 0x00, // Key 5 (Slot 4): Button 4 - Forward (Side 1 / Front)
+    0x09, 0x01, 0x00, 0x00, // Key 6 (Slot 5): Button 6 - DPI + (Top Front)
+    0x01, 0x04, 0x00, 0x00, // Key 7 (Slot 6): Button 3 - Middle Click
+    0x09, 0x00, 0x00, 0x00, // Key 8 (Slot 7): Aux Slot 8 - DPI Loop (Unused on EM624)
+    0x09, 0x02, 0x00, 0x00, // Key 9 (Slot 8): Button 7 - DPI - (Top Back)
     0x00, 0x00, 0x00, 0x00, // Key 10
     0x00, 0x00, 0x00, 0x00, // Key 11
     0x00, 0x00, 0x00, 0x00, // Key 12
@@ -248,12 +248,8 @@ impl MouseProfile {
         if self.raw.len() != PROFILE_SIZE {
             return;
         }
-        let upper = ((self.raw[0x00a6] >> 3) & 0x07) as usize;
-        let num_active = if upper == 0 {
-            6
-        } else {
-            (upper + 1).clamp(1, 6)
-        };
+        // Stock firmware stores (stage_count - 1) in 0x002B (0..=5).
+        let num_active = (self.raw[0x002b].min(5) as usize) + 1;
         self.active_stages_mask = ((1u16 << num_active) - 1) as u8;
         self.is_gaming_mode = (self.raw[0x00a4] & 0x0f) != 0;
 
@@ -267,7 +263,8 @@ impl MouseProfile {
         ];
         self.dpi_stages.clear();
         for (i, &lvl) in levels.iter().enumerate() {
-            let color_offset = 0x0039 + (i * 3);
+            // Stage 1..6 DPI RGB colors live at 0x0057..0x0068 (3 bytes per stage).
+            let color_offset = 0x0057 + (i * 3);
             let color = RgbColor {
                 r: self.raw[color_offset],
                 g: self.raw[color_offset + 1],
@@ -353,14 +350,14 @@ impl MouseProfile {
 
         let physical_button = match key_num {
             1 => "Button 1: Left Key",
-            2 => "Button 4: Forward (Side 1)",
-            3 => "Aux Slot 3: Virtual",
+            2 => "Button 5: Backward (Side 2)",
+            3 => "Aux Slot 3: Fire / Virtual",
             4 => "Button 2: Right Key",
-            5 => "Button 5: Backward (Side 2)",
-            6 => "Aux Slot 6: Virtual",
+            5 => "Button 4: Forward (Side 1)",
+            6 => "Button 6: DPI + (Top Front)",
             7 => "Button 3: Middle Key (Wheel)",
-            8 => "Button 7: DPI -",
-            9 => "Button 6: DPI +",
+            8 => "Aux Slot 8: Unused",
+            9 => "Button 7: DPI - (Top Back)",
             _ => "Unused Slot",
         }
         .to_string();
@@ -369,8 +366,8 @@ impl MouseProfile {
                 0x01 => "Left Click".to_string(),
                 0x02 => "Right Click".to_string(),
                 0x04 => "Middle Click".to_string(),
-                0x08 => "Forward (Side 1)".to_string(),
-                0x10 => "Backward (Side 2)".to_string(),
+                0x08 => "Backward (Side 2)".to_string(),
+                0x10 => "Forward (Side 1)".to_string(),
                 other => format!("Mouse Button 0x{:02x}", other),
             },
             0x02 => {
@@ -403,6 +400,12 @@ impl MouseProfile {
                 (0x94, 0x01) | (0x01, 0x94) | (0x00, 0x94) => "App: My Computer".to_string(),
                 _ => format!("Consumer 0x{:02x}{:02x}", p1, p2),
             },
+            0x04 => match p1 {
+                0x01 => "ACPI: Power".to_string(),
+                0x02 => "ACPI: Sleep".to_string(),
+                0x03 => "ACPI: Wake".to_string(),
+                other => format!("ACPI 0x{:02x}", other),
+            },
             0x05 => format!("Macro #{}", p2.saturating_add(1)),
             0x06 => {
                 if p1 == 0x01 && p2 == 0x02 {
@@ -411,16 +414,21 @@ impl MouseProfile {
                     "Fire Key".to_string()
                 }
             }
-            0x07 => "ACPI / Power".to_string(),
-            0x08 => "DPI Loop".to_string(),
-            0x09 => match p1 {
-                0x00 => "Office Mode / DPI -".to_string(),
-                0x01 => "Gaming Mode".to_string(),
-                0x02 => "DPI +".to_string(),
-                0x03 => "DPI -".to_string(),
-                other => format!("Fn 0x{:02x}", other),
+            0x07 => match p1 {
+                0x80 => "Office Mode Switch".to_string(),
+                0x81 => "Gaming Mode Switch".to_string(),
+                0x82 => "Third Mode Switch".to_string(),
+                0x00 => "Mode Cycle".to_string(),
+                other => format!("Mode 0x{:02x}", other),
             },
-            0x0a => "LED Mode Switch".to_string(),
+            0x08 => "LED ON/OFF".to_string(),
+            0x09 => match p1 {
+                0x00 => "DPI Loop".to_string(),
+                0x01 => "DPI +".to_string(),
+                0x02 => "DPI -".to_string(),
+                other => format!("DPI 0x{:02x}", other),
+            },
+            0x0a | 0x0e => "LED Mode Switch".to_string(),
             0x10 => {
                 let off = ((p1 as u16) << 8) | (p2 as u16);
                 if p3 == 0 {
@@ -548,7 +556,9 @@ impl MouseProfile {
         self.raw[0x0008] = 0xaf;
         self.clamp_dpi_nibbles();
         self.raw[0x00a4] = 0x01;
-        self.raw[0x00a6] &= 0x07;
+        let max_stage = self.raw[0x002b].min(5);
+        self.raw[0x002b] = max_stage;
+        self.raw[0x00a6] = (self.raw[0x00a6] & 0x07).min(max_stage);
         self.raw[0x00a8] = 0x0f;
         self.raw[0x00aa] = 0x18;
         self.raw[0x03f9] = 0x04;
@@ -578,9 +588,10 @@ impl MouseProfile {
             self.raw[0x00a8] = 0x00;
             self.raw[0x00aa] = 0x00;
         }
-        let upper = self.raw[0x00a6] & 0x38;
-        let cur = (self.raw[0x00a6] & 0x07).min(5);
-        self.raw[0x00a6] = upper | cur;
+        let max_stage = self.raw[0x002b].min(5);
+        self.raw[0x002b] = max_stage;
+        let cur = (self.raw[0x00a6] & 0x07).min(max_stage);
+        self.raw[0x00a6] = cur;
 
         self.recalculate_checksums();
         self.refresh_stages();
@@ -654,14 +665,8 @@ impl MouseProfile {
         if self.raw.len() != PROFILE_SIZE {
             return (6, 0);
         }
-        let a6 = self.raw[0x00a6];
-        let upper = (a6 >> 3) & 0x07;
-        let num_stages = if upper == 0 {
-            6
-        } else {
-            (upper + 1).clamp(1, 6)
-        };
-        let current_stage = (a6 & 0x07).min(num_stages - 1);
+        let num_stages = self.raw[0x002b].min(5) + 1;
+        let current_stage = (self.raw[0x00a6] & 0x07).min(num_stages - 1);
         (num_stages, current_stage)
     }
 
@@ -671,8 +676,8 @@ impl MouseProfile {
         }
         let n = num_stages.clamp(1, 6);
         let cur = current_stage.min(n - 1);
-        let upper = if n == 6 { 0 } else { (n - 1) & 0x07 };
-        self.raw[0x00a6] = (upper << 3) | (cur & 0x07);
+        self.raw[0x002b] = n - 1;
+        self.raw[0x00a6] = cur;
         self.recalculate_checksums();
         self.refresh_stages();
     }
@@ -697,7 +702,8 @@ impl MouseProfile {
         if self.raw.len() != PROFILE_SIZE || stage_idx >= 6 {
             return;
         }
-        let off = 0x0039 + stage_idx * 3;
+        // DPI stage 1..6 RGB colors live at 0x0057..0x0068 (3 bytes per stage).
+        let off = 0x0057 + stage_idx * 3;
         self.raw[off] = color.r;
         self.raw[off + 1] = color.g;
         self.raw[off + 2] = color.b;
@@ -758,11 +764,11 @@ impl MouseProfile {
             return 0;
         }
         let mode_a5 = self.raw[0x00a5];
-        if (mode_a5 & 0x80) == 0 || self.raw[0x03f8] == 0x07 || (mode_a5 & 0x7f) >= 7 {
+        let low = mode_a5 & 0x0f;
+        if (mode_a5 & 0x80) == 0 || low == 0 || low >= 7 {
             6
         } else {
-            let effect = mode_a5 & 0x7f;
-            effect.saturating_sub(1).min(5)
+            low - 1
         }
     }
 
@@ -771,21 +777,13 @@ impl MouseProfile {
             return;
         }
         let clean_mode = mode.min(6);
-        if clean_mode >= 6 {
-            self.raw[0x00a5] = 0x87;
-            self.raw[0x03f8] = 0x07;
-            self.raw[0x03f9] = 0x04;
-        } else {
-            self.raw[0x00a5] = 0x80 | (clean_mode + 1);
-            self.raw[0x03f8] = clean_mode;
-            self.raw[0x03f9] = 0x04;
-        }
+        self.raw[0x00a5] = 0x80 | (clean_mode + 1);
         self.recalculate_checksums();
         debug_log::log(
             "PROFILE",
             &format!(
-                "set_led_mode {} (0x00A5=0x{:02X}, 0x03F8=0x{:02X})",
-                clean_mode, self.raw[0x00a5], self.raw[0x03f8]
+                "set_led_mode {} (0x00A5=0x{:02X})",
+                clean_mode, self.raw[0x00a5]
             ),
         );
     }
@@ -794,38 +792,21 @@ impl MouseProfile {
         if self.raw.len() != PROFILE_SIZE {
             return 4;
         }
-        match self.raw[0x0038] {
-            0..=0x19 => 1,
-            0x1a..=0x37 => 2,
-            0x38..=0x55 => 3,
-            0x56..=0x73 => 4,
-            0x74..=0x91 => 5,
-            0x92..=0xaf => 6,
-            0xb0..=0xcd => 7,
-            _ => 8,
-        }
+        // Stock MCU LED speed in 0x03F8: 7 = Slowest (UI 1), 0 = Fastest (UI 8).
+        8 - self.raw[0x03f8].min(7)
     }
 
     pub fn set_led_speed(&mut self, speed: u8) {
         if self.raw.len() != PROFILE_SIZE {
             return;
         }
-        const SPEED_TABLE: [u8; 8] = [0x0a, 0x28, 0x46, 0x64, 0x82, 0xa0, 0xbe, 0xdc];
-        let idx = (speed.clamp(1, 8) - 1) as usize;
-        self.raw[0x0038] = SPEED_TABLE[idx];
-        let mcu_step = 5u8.saturating_sub(speed.clamp(1, 5));
-        self.raw[0x03fa] = mcu_step | 0x10;
-        self.raw[0x03fb] = mcu_step;
-        self.raw[0x03fc] = mcu_step;
-        self.raw[0x03fd] = mcu_step;
+        self.raw[0x03f8] = 8 - speed.clamp(1, 8);
         self.recalculate_checksums();
         debug_log::log(
             "PROFILE",
             &format!(
-                "set_led_speed step={} (0x0038=0x{:02X}, 0x03FA..0x03FD=[{}])",
-                speed,
-                self.raw[0x0038],
-                debug_log::hex(&self.raw[0x03fa..0x03fe])
+                "set_led_speed step={} (0x03F8=0x{:02X})",
+                speed, self.raw[0x03f8]
             ),
         );
     }
@@ -834,7 +815,8 @@ impl MouseProfile {
         if self.raw.len() != PROFILE_SIZE {
             return 0;
         }
-        if (self.raw[0x00a7] & 0xf0) == 0x40 {
+        // Stock MCU LED brightness in 0x03F9 bit 7: 1 = Half (0x84), 0 = Full (0x04).
+        if (self.raw[0x03f9] & 0x80) != 0 {
             1
         } else {
             0
@@ -845,14 +827,17 @@ impl MouseProfile {
         if self.raw.len() != PROFILE_SIZE {
             return;
         }
-        self.raw[0x00a7] = if dim { 0x44 } else { 0x84 };
-        self.raw[0x00a5] |= 0x80;
+        let low = match self.raw[0x03f9] & 0x7f {
+            0 => 0x04,
+            v => v,
+        };
+        self.raw[0x03f9] = if dim { low | 0x80 } else { low };
         self.recalculate_checksums();
         debug_log::log(
             "PROFILE",
             &format!(
-                "set_led_brightness dim={} (0x00A7=0x{:02X})",
-                dim, self.raw[0x00a7]
+                "set_led_brightness dim={} (0x03F9=0x{:02X})",
+                dim, self.raw[0x03f9]
             ),
         );
     }
@@ -948,22 +933,25 @@ impl MouseProfile {
             return;
         }
 
+        let user_stage_count = self.raw[0x002b].min(5);
         let mut dpi_nibbles = [0u8; 3];
         dpi_nibbles.copy_from_slice(&self.raw[0x2c..0x2f]);
 
-        let mut rgb_colors = [0u8; 21];
-        rgb_colors.copy_from_slice(&self.raw[0x39..0x4e]);
+        let mut dpi_rgb_colors = [0u8; 18];
+        dpi_rgb_colors.copy_from_slice(&self.raw[0x57..0x69]);
 
         let user_rate_byte = self.raw[0x0004];
         let user_dpi_cfg = self.raw[0x00a6];
+        let user_led_mode = self.raw[0x00a5];
+        let user_led_footer = [self.raw[0x03f8], self.raw[0x03f9]];
 
         let baseline = include_bytes!("../../../exampleProfiles/DailyUse.bin");
         self.raw.copy_from_slice(baseline);
 
         self.raw[0x0004] = (user_rate_byte & 0x30) | 0xcf;
-        let upper = user_dpi_cfg & 0x38;
-        let cur = (user_dpi_cfg & 0x07).min(5);
-        self.raw[0x00a6] = upper | cur;
+        self.raw[0x002b] = user_stage_count;
+        self.raw[0x00a5] = user_led_mode;
+        self.raw[0x00a6] = (user_dpi_cfg & 0x07).min(user_stage_count);
 
         self.raw[0x0005] = 0x0f;
         self.raw[0x0006] = 0x7f;
@@ -971,7 +959,8 @@ impl MouseProfile {
         self.raw[0x0008] = 0xaf;
 
         self.raw[0x2c..0x2f].copy_from_slice(&dpi_nibbles);
-        self.raw[0x39..0x4e].copy_from_slice(&rgb_colors);
+        self.raw[0x57..0x69].copy_from_slice(&dpi_rgb_colors);
+        self.raw[0x03f8..0x03fa].copy_from_slice(&user_led_footer);
 
         self.recalculate_checksums();
         self.refresh_stages();
@@ -988,35 +977,78 @@ impl MouseProfile {
     }
 
     pub fn load_file<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let mut file = File::open(path)?;
+        let file = File::open(path)?;
         let mut buf = Vec::with_capacity(PROFILE_SIZE);
-        file.read_to_end(&mut buf)?;
+        file.take((PROFILE_SIZE + 1) as u64).read_to_end(&mut buf)?;
+        if buf.len() > PROFILE_SIZE {
+            debug_log::log(
+                "SEC_IO",
+                &format!("rejected oversized profile file (> {PROFILE_SIZE} bytes)"),
+            );
+            bail!("Profile file exceeds expected {PROFILE_SIZE} bytes");
+        }
         Self::from_bytes(&buf)
     }
 
     pub fn save_file<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         let path_ref = path.as_ref();
-        let path_str = path_ref.to_string_lossy().replace('\\', "/");
-        if (path_str.contains("exampleProfiles/") || path_str.contains("exampleprofiles/"))
-            && path_str.ends_with(".bin")
-        {
+        let is_protected_bin = |candidate: &str| {
+            let lower = candidate.replace('\\', "/").to_ascii_lowercase();
+            lower.contains("exampleprofiles/") && lower.ends_with(".bin")
+        };
+        if is_protected_bin(&path_ref.to_string_lossy()) {
+            debug_log::log(
+                "SEC_IO",
+                &format!(
+                    "blocked write to immutable example profile {}",
+                    path_ref.display()
+                ),
+            );
             bail!(
                 "Immutability Violation: Authentic reference files in exampleProfiles/*.bin are strictly read-only"
             );
         }
         if let Ok(canon) = path_ref.canonicalize() {
-            let canon_str = canon.to_string_lossy().replace('\\', "/");
-            if (canon_str.contains("exampleProfiles/") || canon_str.contains("exampleprofiles/"))
-                && canon_str.ends_with(".bin")
-            {
+            if is_protected_bin(&canon.to_string_lossy()) {
                 bail!(
                     "Immutability Violation: Authentic reference files in exampleProfiles/*.bin are strictly read-only"
                 );
             }
+        } else if let (Some(parent), Some(name)) = (path_ref.parent(), path_ref.file_name()) {
+            let parent_dir = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            if let Ok(canon_parent) = parent_dir.canonicalize() {
+                if is_protected_bin(&canon_parent.join(name).to_string_lossy()) {
+                    bail!(
+                        "Immutability Violation: Authentic reference files in exampleProfiles/*.bin are strictly read-only"
+                    );
+                }
+            }
         }
 
-        let mut file = File::create(path_ref)?;
-        file.write_all(&self.raw)?;
+        let parent_dir = path_ref
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let file_name = path_ref
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("profile");
+        let tmp_path = parent_dir.join(format!(".{file_name}.tmp.{}", std::process::id()));
+        {
+            let mut file = File::create(&tmp_path)?;
+            if let Err(e) = file.write_all(&self.raw).and_then(|()| file.flush()) {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(e.into());
+            }
+        }
+        if let Err(e) = std::fs::rename(&tmp_path, path_ref) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
         Ok(())
     }
 
@@ -1150,30 +1182,49 @@ mod tests {
         let mut profile = MouseProfile::from_bytes(baseline).unwrap();
 
         assert_eq!(profile.get_polling_rate(), 250);
+        assert_eq!(profile.get_led_mode(), 6);
+        assert_eq!(profile.get_led_speed(), 1);
+        assert_eq!(profile.get_led_brightness(), 0);
+        assert_eq!(profile.get_active_dpi_config(), (6, 1));
+
         profile.set_polling_rate(1000);
         assert_eq!(profile.get_polling_rate(), 1000);
         assert_eq!(profile.raw[0x0004], 0xff);
         assert_eq!(profile.raw[0x00ac], 0x00);
 
+        profile.set_active_dpi_config(4, 2);
+        assert_eq!(profile.raw[0x002b], 3);
+        assert_eq!(profile.raw[0x00a6], 2);
+        assert_eq!(profile.get_active_dpi_config(), (4, 2));
+
         profile.set_dpi_stage_level(0, 6);
         assert_eq!(profile.dpi_stages[0].approx_dpi, 1600);
 
+        profile.set_led_speed(4);
+        profile.set_led_brightness(true);
+        assert_eq!(profile.get_led_speed(), 4);
+        assert_eq!(profile.get_led_brightness(), 1);
+        assert_eq!(profile.raw[0x03f8], 4);
+        assert_eq!(profile.raw[0x03f9], 0x84);
+
+        // Changing LED mode must preserve 0x03F8 speed and 0x03F9 brightness.
         profile.set_led_mode(3);
         assert_eq!(profile.get_led_mode(), 3);
         assert_eq!(profile.raw[0x00a5], 0x84);
+        assert_eq!(profile.raw[0x03f8], 4);
+        assert_eq!(profile.raw[0x03f9], 0x84);
+
+        profile.set_led_brightness(false);
+        assert_eq!(profile.get_led_brightness(), 0);
+        assert_eq!(profile.raw[0x03f9], 0x04);
+        assert_eq!(
+            profile.raw[0x03ff],
+            MouseProfile::calculate_checksum(&profile.raw[0x03f8..0x03ff])
+        );
 
         profile.set_led_mode(6);
         assert_eq!(profile.get_led_mode(), 6);
         assert_eq!(profile.raw[0x00a5], 0x87);
-        assert_eq!(profile.raw[0x03f8], 0x07);
-
-        profile.set_led_speed(4);
-        profile.set_led_brightness(false);
-        assert_eq!(profile.get_led_speed(), 4);
-        assert_eq!(profile.get_led_brightness(), 0);
-        assert_eq!(profile.raw[0x0038], 0x64);
-        assert_eq!(profile.raw[0x00a7], 0x84);
-        assert_eq!(profile.raw[0x0007], 0x7f);
 
         profile.set_stage_color(
             0,
@@ -1183,7 +1234,44 @@ mod tests {
                 b: 56,
             },
         );
-        assert_eq!(&profile.raw[0x0039..0x003c], &[12, 34, 56]);
+        assert_eq!(&profile.raw[0x0057..0x005a], &[12, 34, 56]);
+    }
+
+    #[test]
+    fn test_physical_slots_and_stock_opcodes_decode() {
+        let baseline = include_bytes!("../../../exampleProfiles/DailyUse.bin");
+        let mut profile = MouseProfile::from_bytes(baseline).unwrap();
+
+        assert_eq!(
+            profile.gaming_buttons[1].physical_button,
+            "Button 5: Backward (Side 2)"
+        );
+        assert_eq!(
+            profile.gaming_buttons[4].physical_button,
+            "Button 4: Forward (Side 1)"
+        );
+        assert_eq!(
+            profile.gaming_buttons[5].physical_button,
+            "Button 6: DPI + (Top Front)"
+        );
+        assert_eq!(
+            profile.gaming_buttons[8].physical_button,
+            "Button 7: DPI - (Top Back)"
+        );
+
+        profile.set_mode_button_binding(true, 5, [0x09, 0x01, 0x00, 0x00]);
+        profile.set_mode_button_binding(true, 8, [0x09, 0x02, 0x00, 0x00]);
+        profile.set_mode_button_binding(true, 1, [0x09, 0x00, 0x00, 0x00]);
+        profile.set_mode_button_binding(true, 4, [0x07, 0x80, 0x00, 0x00]);
+        profile.set_mode_button_binding(true, 6, [0x08, 0x00, 0x00, 0x00]);
+        profile.set_mode_button_binding(true, 3, [0x0e, 0x00, 0x00, 0x00]);
+
+        assert_eq!(profile.gaming_buttons[5].description, "DPI +");
+        assert_eq!(profile.gaming_buttons[8].description, "DPI -");
+        assert_eq!(profile.gaming_buttons[1].description, "DPI Loop");
+        assert_eq!(profile.gaming_buttons[4].description, "Office Mode Switch");
+        assert_eq!(profile.gaming_buttons[6].description, "LED ON/OFF");
+        assert_eq!(profile.gaming_buttons[3].description, "LED Mode Switch");
     }
 
     #[test]
@@ -1194,6 +1282,8 @@ mod tests {
 
         let immutability_err = profile.export_bin("exampleProfiles/DailyUse.bin");
         assert!(immutability_err.is_err());
+        let mixed_case_err = profile.export_bin("EXAMPLEPROFILES/test_readonly.BIN");
+        assert!(mixed_case_err.is_err());
 
         let temp_dir = std::env::temp_dir();
         let export_path = temp_dir.join("em624_test_compat_export.bin");
@@ -1204,6 +1294,11 @@ mod tests {
         assert_eq!(&exported_data[0..4], &[0x1b, 0xcf, 0x08, 0xb8]);
         assert_eq!(exported_data[0x0006], 0x7f);
         let _ = std::fs::remove_file(&export_path);
+
+        let huge_path = temp_dir.join("em624_test_oversized_profile.em624");
+        std::fs::write(&huge_path, vec![0u8; PROFILE_SIZE + 32]).unwrap();
+        assert!(MouseProfile::load_file(&huge_path).is_err());
+        let _ = std::fs::remove_file(&huge_path);
     }
 
     #[test]
@@ -1222,8 +1317,10 @@ mod tests {
         assert_eq!(profile.office_buttons[4].description, "Space");
 
         profile.set_mode_button_binding(true, 1, [0x01, 0x08, 0x00, 0x02]);
-        assert_eq!(profile.gaming_buttons[1].description, "Forward (Side 1)");
+        assert_eq!(profile.gaming_buttons[1].description, "Backward (Side 2)");
         assert_eq!(profile.office_buttons[1].description, "Q");
+        profile.set_mode_button_binding(true, 4, [0x01, 0x10, 0x00, 0x00]);
+        assert_eq!(profile.gaming_buttons[4].description, "Forward (Side 1)");
         assert_eq!(
             profile.raw[0x00f0],
             MouseProfile::calculate_checksum(&profile.raw[0x00c0..0x00f0])

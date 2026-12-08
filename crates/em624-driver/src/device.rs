@@ -1,6 +1,8 @@
 use crate::debug_log;
 use crate::protocol::{
-    build_register_write_3b, COMMIT_0E_CMD, LED_COMMIT_CMD, PROFILE_SIZE as PROTO_PROFILE_SIZE,
+    build_mcu_ram_write, build_register_write_3b, COMMIT_0E_CMD, LED_COMMIT_CMD,
+    MCU_RAM_LED_BRIGHTNESS, MCU_RAM_LED_COMMIT, MCU_RAM_LED_SPEED,
+    PROFILE_SIZE as PROTO_PROFILE_SIZE,
 };
 use anyhow::{bail, Context, Result};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
@@ -306,6 +308,49 @@ impl Em624Device {
         Ok(())
     }
 
+    /// Send one `0x40 0x01` MCU RAM command (`FUN_005b7e18`).
+    pub fn send_mcu_ram_write(&self, addr: u16, val: u8) -> Result<()> {
+        let cmd = build_mcu_ram_write(addr, val);
+        self.send_feature_report(&cmd)
+            .with_context(|| format!("Failed to send MCU RAM command 0x{addr:04X}=0x{val:02X}"))?;
+        sleep(Duration::from_millis(12));
+        Ok(())
+    }
+
+    /// Send exact live LED MCU RAM commit sequence (`cb_MCULEDNumChange` `0x571718..0x57178c`):
+    /// `0x07C4 <- speed`, `0x07C5 <- brightness`, `0x07B4 <- 0x30`.
+    pub fn send_led_live_commit(&self, speed_byte: u8, brightness_byte: u8) -> Result<()> {
+        debug_log::log(
+            "HID_LED_COMMIT",
+            &format!(
+                "sending 0x07C4=0x{speed_byte:02X}, 0x07C5=0x{brightness_byte:02X}, 0x07B4=0x30"
+            ),
+        );
+        self.send_mcu_ram_write(MCU_RAM_LED_SPEED, speed_byte)?;
+        self.send_mcu_ram_write(MCU_RAM_LED_BRIGHTNESS, brightness_byte)?;
+        self.send_mcu_ram_write(MCU_RAM_LED_COMMIT, 0x30)?;
+        Ok(())
+    }
+
+    /// Pulse active DPI stage `0x00A6` away and back (`slider_DPI1MouseUp` `0x5b14f8..0x5b1557`)
+    /// so the SPCP6662 optical sensor reloads the updated DPI value immediately.
+    pub fn pulse_dpi_reload(&self, num_stages: u8, active_stage: u8) -> Result<()> {
+        let count = num_stages.clamp(1, 6);
+        let cur = active_stage.min(count - 1);
+        if count <= 1 {
+            return self.write_register_1b(0x00a6, cur);
+        }
+        let alt = if cur > 0 { cur - 1 } else { 1 };
+        debug_log::log(
+            "HID_DPI_RELOAD",
+            &format!("pulse_dpi_reload 0x00A6: 0x{cur:02X} -> 0x{alt:02X} -> 0x{cur:02X}"),
+        );
+        self.write_register_1b(0x00a6, alt)?;
+        sleep(Duration::from_millis(25));
+        self.write_register_1b(0x00a6, cur)?;
+        Ok(())
+    }
+
     /// Send exact LED footer commit command (`0x00572490` via `0x005b7e18`):
     /// `[0x40, 0x01, 0x07, 0xB4, 0x30, 0x00, 0x00, 0x00]`.
     pub fn send_led_commit(&self) -> Result<()> {
@@ -440,9 +485,10 @@ impl Em624Device {
         self.write_chunked_region(0x0400, &data[0x0400..0x0800])
             .context("Failed to write macro region 0x0400..0x07FF")?;
 
-        // 7. LED footer commit (0x40 0x01 0x07 0xB4 0x30) + live 0x00A4 reload toggle
-        on_progress(0.95, "Committing LED & Reloading Scan Matrix...");
-        self.send_led_commit()?;
+        // 7. Commit live LED speed/brightness/mode, reload DPI stage, and reload scan matrix
+        on_progress(0.95, "Committing LED, DPI, & Reloading Scan Matrix...");
+        self.send_led_live_commit(data[0x03f8], data[0x03f9])?;
+        self.pulse_dpi_reload(data[0x002b].min(5) + 1, data[0x00a6] & 0x07)?;
         self.trigger_mode_reload(data[0x00a4])?;
 
         sleep(Duration::from_millis(50));
@@ -455,7 +501,7 @@ impl Em624Device {
         self.write_profile_with_progress(data, |_, _| {})
     }
 
-    /// Fast live LED lighting sync (~250ms) matching `RGBImgMode_OnClick` & `cb_MCULEDNumChange`.
+    /// Fast live LED lighting sync (`cb_MCULEDNumChange` `0x571424..0x57178c`).
     pub fn sync_led_lighting(&self, data: &[u8]) -> Result<()> {
         if data.len() != PROFILE_SIZE {
             bail!(
@@ -467,17 +513,17 @@ impl Em624Device {
         debug_log::log(
             "HID_LED_SYNC",
             &format!(
-                "sync_led_lighting 0x0038=0x{:02X} 0x00A5=0x{:02X} 0x00A7=0x{:02X} footer=[{}]",
-                data[0x0038],
+                "sync_led_lighting 0x00A5=0x{:02X} 0x03F8=0x{:02X} 0x03F9=0x{:02X} footer=[{}]",
                 data[0x00a5],
-                data[0x00a7],
+                data[0x03f8],
+                data[0x03f9],
                 debug_log::hex(&data[0x03f8..0x0400]),
             ),
         );
 
-        // 1. Write 0x0036..0x004D (LED speed 0x0038 + 3-byte RGB colors 0x0039..0x004D)
-        self.write_registers_3b(0x0036, &data[0x0036..0x004e])
-            .context("Failed to write LED speed & RGB color registers (0x0036..0x004D)")?;
+        // 1. Write DPI stage 1..6 RGB colors (0x0057..0x0068, 18 bytes)
+        self.write_registers_3b(0x0057, &data[0x0057..0x0069])
+            .context("Failed to write DPI stage RGB colors (0x0057..0x0068)")?;
 
         // 2. Write Sector 0 Checksum at 0x00A3
         self.write_registers_3b(0x00a3, &data[0x00a3..0x00a4])
@@ -487,11 +533,67 @@ impl Em624Device {
         self.write_registers_3b(0x00a4, &data[0x00a4..0x00c0])
             .context("Failed to write Sector 1 LED registers (0x00A4..0x00BF)")?;
 
-        // 4. Write 16-byte LED Footer (0x03F0..0x03FF) & exact commit (0x40 0x01 0x07 0xB4 0x30)
+        // 4. Write 16-byte LED Footer (0x03F0..0x03FF) & exact live MCU RAM commits
         self.write_chunked_region(0x03f0, &data[0x03f0..0x0400])
             .context("Failed to write LED footer 0x03F0..0x03FF")?;
-        self.send_led_commit()?;
+        self.send_led_live_commit(data[0x03f8], data[0x03f9])?;
 
+        Ok(())
+    }
+
+    /// Live keybind (+ optional macro bank) write matching `FUN_0055b9a0`.
+    pub fn sync_keybinds_live(&self, data: &[u8], include_macros: bool) -> Result<()> {
+        if data.len() != PROFILE_SIZE {
+            bail!(
+                "Invalid profile size: expected {} bytes, got {}",
+                PROFILE_SIZE,
+                data.len()
+            );
+        }
+        debug_log::log(
+            "HID_KEYBIND_SYNC",
+            &format!(
+                "sync_keybinds_live include_macros={include_macros} mode=0x{:02X} off_chk=0x{:02X} gam_chk=0x{:02X}",
+                data[0x00a4], data[0x00f0], data[0x0121]
+            ),
+        );
+        if include_macros {
+            self.write_chunked_region(0x01f0, &data[0x01f0..0x03f0])
+                .context("Failed to write macro region (0x01F0..0x03EF)")?;
+        }
+        self.write_chunked_region(0x00c0, &data[0x00c0..0x0122])
+            .context("Failed to write button tables (0x00C0..0x0121)")?;
+        self.write_registers_3b(0x00a4, &data[0x00a4..0x00c0])
+            .context("Failed to write Sector 1 mode/checksum registers (0x00A4..0x00BF)")?;
+        self.trigger_mode_reload(data[0x00a4])?;
+        Ok(())
+    }
+
+    /// Live DPI stage config, levels, colors, and sensor reload (`slider_DPI1MouseUp` `0x5b14f8`).
+    pub fn sync_dpi_live(&self, data: &[u8]) -> Result<()> {
+        if data.len() != PROFILE_SIZE {
+            bail!(
+                "Invalid profile size: expected {} bytes, got {}",
+                PROFILE_SIZE,
+                data.len()
+            );
+        }
+        debug_log::log(
+            "HID_DPI_SYNC",
+            &format!(
+                "sync_dpi_live 0x002B=0x{:02X} 0x00A6=0x{:02X}",
+                data[0x002b], data[0x00a6]
+            ),
+        );
+        self.write_registers_3b(0x002b, &data[0x002b..0x002f])
+            .context("Failed to write DPI stage count and nibbles (0x002B..0x002E)")?;
+        self.write_registers_3b(0x0057, &data[0x0057..0x0069])
+            .context("Failed to write DPI stage RGB colors (0x0057..0x0068)")?;
+        self.write_registers_3b(0x00a3, &data[0x00a3..0x00a4])
+            .context("Failed to write Sector 0 checksum (0x00A3)")?;
+        self.write_registers_3b(0x00a4, &data[0x00a4..0x00c0])
+            .context("Failed to write Sector 1 registers (0x00A4..0x00BF)")?;
+        self.pulse_dpi_reload(data[0x002b].min(5) + 1, data[0x00a6] & 0x07)?;
         Ok(())
     }
 

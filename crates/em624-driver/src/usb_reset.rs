@@ -162,9 +162,60 @@ mod windows_impl {
     }
 }
 
-/// Soft-unplugs and replugs the attached E-DRA EM624 USB device using native OS USB PnP/usbfs calls.
+/// Firmware soft-replug via stock user-space HID Feature Report (`0x40 0x0E`, `FUN_0055c744`).
+/// Works without Windows Administrator privileges or Linux `sudo`.
+pub fn firmware_soft_replug_hid() -> Result<()> {
+    let api = hidapi::HidApi::new()?;
+    let dev = crate::device::Em624Device::open_auto(&api)?;
+    debug_log::log(
+        "USB_REPLUG",
+        "sending stock HID soft-replug command (0x40 0x0E)",
+    );
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    if let Err(err) = dev.send_commit_0e() {
+        // MCU may reset its USB SIE mid-transaction, causing a transient HID I/O error.
+        debug_log::log(
+            "USB_REPLUG",
+            &format!("0x40 0x0E returned transient error (expected during USB reset): {err}"),
+        );
+    }
+    drop(dev);
+    drop(api);
+
+    std::thread::sleep(std::time::Duration::from_millis(650));
+    for attempt in 0..5 {
+        if let Ok(check_api) = hidapi::HidApi::new() {
+            if crate::device::Em624Device::find_candidate(&check_api).is_ok() {
+                debug_log::log(
+                    "USB_REPLUG",
+                    &format!(
+                        "EM624 re-enumerated after HID 0x40 0x0E (attempt {})",
+                        attempt + 1
+                    ),
+                );
+                return Ok(());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    anyhow::bail!("Sent HID 0x40 0x0E soft-replug, but EM624 did not re-enumerate in time")
+}
+
+/// Soft-unplugs and replugs the attached E-DRA EM624 USB device.
+/// Uses the stock firmware HID command (`0x40 0x0E`, no Admin / `sudo` required) first,
+/// falling back to OS USB PnP / usbfs bus reset only if the HID vendor interface cannot be opened.
 pub fn soft_replug_current_device() -> Result<()> {
-    debug_log::log("USB_REPLUG", "initiating OS USB soft-replug");
+    debug_log::log("USB_REPLUG", "initiating firmware HID soft-replug");
+    match firmware_soft_replug_hid() {
+        Ok(()) => return Ok(()),
+        Err(hid_err) => {
+            debug_log::log(
+                "USB_REPLUG",
+                &format!("firmware HID soft-replug failed ({hid_err:#}); trying OS fallback"),
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     {
         let file = linux_impl::open_current_device()?;

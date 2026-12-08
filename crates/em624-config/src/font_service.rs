@@ -239,9 +239,126 @@ fn extract_ttf_url(css: &str) -> Option<String> {
     None
 }
 
+const MAX_CSS_BYTES: usize = 512 * 1024;
+const TRUSTED_FONT_HOSTS: &[&str] = &[
+    "fonts.googleapis.com",
+    "fonts.gstatic.com",
+    "api.fontshare.com",
+    "cdn.fontshare.com",
+];
+
+fn is_disallowed_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || is_cgnat
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_disallowed_ip(std::net::IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_unique_local
+                || is_link_local
+        }
+    }
+}
+
+pub fn validate_remote_font_url(url: &str, allowed_hosts: Option<&[&str]>) -> Result<(), String> {
+    let trimmed = url.trim();
+    let rest = trimmed.strip_prefix("https://").ok_or_else(|| {
+        em624_driver::debug_log::log("SEC_FONT", "rejected non-HTTPS font URL");
+        "Only HTTPS font URLs are permitted".to_string()
+    })?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        em624_driver::debug_log::log("SEC_FONT", "rejected font URL with empty or userinfo host");
+        return Err("Invalid font URL host".to_string());
+    }
+
+    let host_raw = if let Some(after_open) = authority.strip_prefix('[') {
+        let end = after_open
+            .find(']')
+            .ok_or_else(|| "Malformed IPv6 host in font URL".to_string())?;
+        &after_open[..end]
+    } else if authority.matches(':').count() == 1 {
+        authority.split(':').next().unwrap_or("")
+    } else if authority.contains(':') {
+        em624_driver::debug_log::log("SEC_FONT", "rejected malformed host:port in font URL");
+        return Err("Invalid font URL host".to_string());
+    } else {
+        authority
+    };
+
+    let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        em624_driver::debug_log::log(
+            "SEC_FONT",
+            &format!("blocked internal/loopback font host: {host}"),
+        );
+        return Err(format!("Disallowed font host: {host}"));
+    }
+
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        if is_disallowed_ip(ip) {
+            em624_driver::debug_log::log("SEC_FONT", &format!("blocked private/loopback IP: {ip}"));
+            return Err("Disallowed private or loopback IP address".to_string());
+        }
+    }
+
+    if let Some(allowed) = allowed_hosts {
+        let trusted = allowed
+            .iter()
+            .any(|&h| host == h || host.ends_with(&format!(".{h}")));
+        if !trusted {
+            em624_driver::debug_log::log(
+                "SEC_FONT",
+                &format!("blocked untrusted CDN font host: {host}"),
+            );
+            return Err(format!("Untrusted font CDN host: {host}"));
+        }
+    }
+
+    Ok(())
+}
+
+fn read_bounded_css(body: ureq::Body) -> Option<String> {
+    let mut bytes = Vec::new();
+    body.into_reader()
+        .take((MAX_CSS_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_CSS_BYTES {
+        em624_driver::debug_log::log(
+            "SEC_FONT",
+            &format!("rejected oversized stylesheet (> {MAX_CSS_BYTES} bytes)"),
+        );
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 fn font_agent(timeout_secs: u64) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout_secs)))
+        .max_redirects(3)
         .user_agent("curl/7.68.0")
         .build()
         .into()
@@ -270,8 +387,11 @@ fn fetch_google_fonts(name: &str) -> Result<(String, String, Vec<u8>), String> {
             };
 
             if resp.status() == 200 {
-                if let Ok(css_text) = resp.into_body().read_to_string() {
+                if let Some(css_text) = read_bounded_css(resp.into_body()) {
                     if let Some(ttf_url) = extract_ttf_url(&css_text) {
+                        if validate_remote_font_url(&ttf_url, Some(TRUSTED_FONT_HOSTS)).is_err() {
+                            continue;
+                        }
                         if let Ok(font_resp) = agent.get(&ttf_url).call() {
                             if font_resp.status() == 200 {
                                 let mut bytes = Vec::new();
@@ -311,23 +431,25 @@ fn fetch_fontshare(name: &str) -> Result<(String, String, Vec<u8>), String> {
         .map_err(|e| format!("Fontshare connection error: {e}"))?;
 
     if resp.status() == 200 {
-        if let Ok(css_text) = resp.into_body().read_to_string() {
+        if let Some(css_text) = read_bounded_css(resp.into_body()) {
             if let Some(mut ttf_url) = extract_ttf_url(&css_text) {
                 if ttf_url.starts_with("//") {
                     ttf_url = format!("https:{ttf_url}");
                 }
-                if let Ok(font_resp) = agent.get(&ttf_url).call() {
-                    if font_resp.status() == 200 {
-                        let mut bytes = Vec::new();
-                        if font_resp
-                            .into_body()
-                            .into_reader()
-                            .take(10 * 1024 * 1024)
-                            .read_to_end(&mut bytes)
-                            .is_ok()
-                            && validate_font_data(&bytes).is_ok()
-                        {
-                            return Ok((name.trim().to_string(), ttf_url, bytes));
+                if validate_remote_font_url(&ttf_url, Some(TRUSTED_FONT_HOSTS)).is_ok() {
+                    if let Ok(font_resp) = agent.get(&ttf_url).call() {
+                        if font_resp.status() == 200 {
+                            let mut bytes = Vec::new();
+                            if font_resp
+                                .into_body()
+                                .into_reader()
+                                .take(10 * 1024 * 1024)
+                                .read_to_end(&mut bytes)
+                                .is_ok()
+                                && validate_font_data(&bytes).is_ok()
+                            {
+                                return Ok((name.trim().to_string(), ttf_url, bytes));
+                            }
                         }
                     }
                 }
@@ -342,6 +464,7 @@ fn fetch_fontshare(name: &str) -> Result<(String, String, Vec<u8>), String> {
 }
 
 pub fn fetch_direct_url(url: &str) -> Result<(String, String, Vec<u8>), String> {
+    validate_remote_font_url(url, None)?;
     let agent = font_agent(8);
 
     let resp = agent
@@ -476,7 +599,7 @@ pub fn fetch_font_variants(
         for css_url in urls {
             if let Ok(resp) = agent.get(&css_url).call() {
                 if resp.status() == 200 {
-                    if let Ok(css) = resp.into_body().read_to_string() {
+                    if let Some(css) = read_bounded_css(resp.into_body()) {
                         parse_css_font_faces(&css, &mut variants);
                         if !variants.is_empty() {
                             break;
@@ -496,7 +619,7 @@ pub fn fetch_font_variants(
         );
         if let Ok(resp) = agent.get(&css_url).call() {
             if resp.status() == 200 {
-                if let Ok(css) = resp.into_body().read_to_string() {
+                if let Some(css) = read_bounded_css(resp.into_body()) {
                     parse_css_font_faces(&css, &mut variants);
                 }
             }
@@ -523,6 +646,9 @@ fn parse_css_font_faces(css: &str, out: &mut Vec<FontVariant>) {
         if let Some(mut url) = extract_ttf_url(block) {
             if url.starts_with("//") {
                 url = format!("https:{url}");
+            }
+            if validate_remote_font_url(&url, Some(TRUSTED_FONT_HOSTS)).is_err() {
+                continue;
             }
             let label = format_variant_label(weight, italic);
             out.push(FontVariant {
@@ -636,5 +762,26 @@ mod tests {
 
         let set: std::collections::HashSet<_> = shown.iter().collect();
         assert_eq!(set.len(), 20);
+    }
+
+    #[test]
+    fn validates_https_and_blocks_ssrf_font_urls() {
+        assert!(validate_remote_font_url(
+            "https://fonts.gstatic.com/s/inter/v18/font.ttf",
+            Some(TRUSTED_FONT_HOSTS)
+        )
+        .is_ok());
+        assert!(validate_remote_font_url("https://example.com/font.ttf", None).is_ok());
+        assert!(validate_remote_font_url("http://fonts.gstatic.com/font.ttf", None).is_err());
+        assert!(validate_remote_font_url("https://localhost/font.ttf", None).is_err());
+        assert!(validate_remote_font_url("https://127.0.0.1:8080/font.ttf", None).is_err());
+        assert!(validate_remote_font_url("https://169.254.169.254/latest", None).is_err());
+        assert!(validate_remote_font_url("https://10.0.0.1/font.ttf", None).is_err());
+        assert!(validate_remote_font_url("https://192.168.1.50/font.ttf", None).is_err());
+        assert!(validate_remote_font_url(
+            "https://evil.example/font.ttf",
+            Some(TRUSTED_FONT_HOSTS)
+        )
+        .is_err());
     }
 }

@@ -26,30 +26,23 @@ pub fn ensure_console_allocated() {}
 pub fn spawn_debug_terminal(log_path: Option<&std::path::Path>) {
     let exe = resolve_cli_executable();
     let terminals = [
-        "x-terminal-emulator",
-        "gnome-terminal",
-        "konsole",
-        "xfce4-terminal",
-        "alacritty",
-        "xterm",
+        ("x-terminal-emulator", "-e"),
+        ("gnome-terminal", "--"),
+        ("konsole", "-e"),
+        ("xfce4-terminal", "-e"),
+        ("alacritty", "-e"),
+        ("xterm", "-e"),
     ];
-    let arg_str = if let Some(p) = log_path {
-        format!(
-            "{} log-viewer --log-file \"{}\"",
-            exe.display(),
-            p.display()
-        )
-    } else {
-        format!("{} log-viewer", exe.display())
-    };
 
     let mut spawned = false;
-    for term in terminals {
-        if let Ok(_child) = std::process::Command::new(term)
-            .arg("-e")
-            .arg(&arg_str)
-            .spawn()
-        {
+    for (term, exec_flag) in terminals {
+        let mut cmd = std::process::Command::new(term);
+        cmd.arg(exec_flag).arg(&exe).arg("log-viewer");
+        if let Some(p) = log_path {
+            cmd.arg("--log-file").arg(p);
+        }
+        if cmd.spawn().is_ok() {
+            debug_log::trace("SEC_PROC", "spawned debug terminal via direct argv");
             spawned = true;
             break;
         }
@@ -61,6 +54,10 @@ pub fn spawn_debug_terminal(log_path: Option<&std::path::Path>) {
             cmd.arg("--log-file").arg(p);
         }
         let _ = cmd.spawn();
+        debug_log::trace(
+            "SEC_PROC",
+            "spawned headless debug log viewer via direct argv",
+        );
     }
 }
 
@@ -252,6 +249,29 @@ pub fn start_device_monitor() -> Receiver<DeviceStatus> {
         .expect("Failed to spawn Linux device monitor thread");
 
     rx
+}
+
+pub fn apply_window_sizing_restriction(
+    free_resize: bool,
+    min_w: u32,
+    min_h: u32,
+    scale_factor: f32,
+) -> Result<()> {
+    debug_log::trace(
+        "WINDOW",
+        &format!(
+            "linux apply_window_sizing_restriction free={free_resize} min={min_w}x{min_h} sf={scale_factor:.2}"
+        ),
+    );
+    Ok(())
+}
+
+pub fn set_native_window_size(client_w: u32, client_h: u32, scale_factor: f32) -> Result<()> {
+    debug_log::trace(
+        "WINDOW",
+        &format!("linux set_native_window_size {client_w}x{client_h} sf={scale_factor:.2}"),
+    );
+    Ok(())
 }
 
 pub fn listen_raw_input(timeout: Option<u64>) -> Result<()> {

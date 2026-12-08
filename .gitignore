@@ -48,5 +48,6 @@ live_dump.bin
 logs/
 # Local agent state and generated code indexes
 /.pi/
+/.agent/
 /graphify-out/
 /.cocoindex_code/

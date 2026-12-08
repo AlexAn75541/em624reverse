@@ -14,7 +14,7 @@ pub use config::{
     sanitize_font_filename, trim_working_set, AppConfig, Icon, Tab, ThemeMode, ThemePalette,
 };
 
-use crate::i18n::Strings;
+use crate::i18n::{tr, Strings};
 use eframe::egui::{self, Color32, Vec2};
 use em624_driver::macro_engine::{MacroAction, MacroBank, MacroEntry, MouseButton};
 use em624_driver::profile::MouseProfile;
@@ -76,6 +76,9 @@ pub struct Em624App {
     pub io_rx: Option<std::sync::mpsc::Receiver<io_worker::IoProgressMsg>>,
     pub io_progress: Option<f32>,
     pub pending_led_sync: Option<(std::time::Instant, String)>,
+    top_nav_width: f32,
+    top_status_width: f32,
+    window_hook_synced: bool,
 }
 
 impl Drop for Em624App {
@@ -154,13 +157,20 @@ impl Default for Em624App {
         let scroll_one_screen = os_settings.scroll_one_screen;
         let pointer_precision = os_settings.enhance_precision;
 
+        let init_lang = config.language;
         let mut app = Self {
             config,
             profile,
             active_tab: Tab::GameMode,
-            status_message: "Ready. Connect your mouse or load a profile.".to_string(),
+            status_message: tr(
+                init_lang,
+                "Ready. Connect your mouse or load a profile.",
+                "Sẵn sàng. Kết nối chuột hoặc mở một hồ sơ.",
+            )
+            .to_string(),
             device_connected: false,
-            connected_info: "No device connected".to_string(),
+            connected_info: tr(init_lang, "No device connected", "Chưa kết nối thiết bị")
+                .to_string(),
             file_path,
             hovered_button: None,
             selected_slot: 1,
@@ -207,6 +217,9 @@ impl Default for Em624App {
             io_rx: None,
             io_progress: None,
             pending_led_sync: None,
+            top_nav_width: 860.0,
+            top_status_width: 310.0,
+            window_hook_synced: false,
         };
 
         app.sync_from_profile();
@@ -254,11 +267,40 @@ impl Em624App {
         let mut app = Self::default();
 
         if let Some(ref font_name) = app.config.custom_font_name {
+            use std::io::Read as _;
+            const MAX_FONT_FILE_BYTES: usize = 15 * 1024 * 1024;
             let font_path = app
                 .config
                 .fonts_dir()
                 .join(format!("{}.ttf", sanitize_font_filename(font_name)));
-            if let Ok(bytes) = fs::read(&font_path) {
+            let loaded_font = fs::File::open(&font_path).ok().and_then(|file| {
+                let mut bytes = Vec::new();
+                file.take((MAX_FONT_FILE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                if bytes.len() > MAX_FONT_FILE_BYTES {
+                    em624_driver::debug_log::log(
+                        "SEC_FONT",
+                        &format!(
+                            "rejected oversized cached font {} (> {MAX_FONT_FILE_BYTES} bytes)",
+                            font_path.display()
+                        ),
+                    );
+                    return None;
+                }
+                if let Err(err) = crate::font_service::validate_font_data(&bytes) {
+                    em624_driver::debug_log::log(
+                        "SEC_FONT",
+                        &format!(
+                            "rejected invalid cached font {}: {err}",
+                            font_path.display()
+                        ),
+                    );
+                    return None;
+                }
+                Some(bytes)
+            });
+            if let Some(bytes) = loaded_font {
                 configure_fonts(&cc.egui_ctx, Some((font_name, &bytes)));
             } else {
                 configure_fonts(&cc.egui_ctx, None);
@@ -336,20 +378,33 @@ impl Em624App {
     }
 
     fn change_custom_data_dir(&mut self, new_raw_path: &str) {
+        let lang = self.config.language;
         let trimmed = new_raw_path.trim();
         if trimmed.is_empty() {
             self.config.custom_data_dir = None;
             self.config.save();
             self.custom_dir_input.clear();
             self.custom_dir_error = None;
-            self.status_message = "Reset master data directory to default: ./em624".to_string();
+            self.status_message = tr(
+                lang,
+                "Reset master data directory to default: ./em624",
+                "Đã đặt lại thư mục dữ liệu chính về mặc định: ./em624",
+            )
+            .to_string();
             self.log_debug("[CONFIG] Master data directory reset to default: ./em624");
             return;
         }
 
         let target_path = PathBuf::from(trimmed);
         if let Err(e) = fs::create_dir_all(&target_path) {
-            let err_msg = format!("Cannot create directory '{}': {}", target_path.display(), e);
+            let err_msg = match lang {
+                crate::i18n::Language::English => {
+                    format!("Cannot create directory '{}': {}", target_path.display(), e)
+                }
+                crate::i18n::Language::Vietnamese => {
+                    format!("Không thể tạo thư mục '{}': {}", target_path.display(), e)
+                }
+            };
             self.custom_dir_error = Some(err_msg.clone());
             self.log_debug(&format!("[WARNING] Unsuitable directory: {}", err_msg));
             return;
@@ -357,11 +412,18 @@ impl Em624App {
 
         let test_file = target_path.join(".perm_test");
         if let Err(e) = fs::write(&test_file, b"test") {
-            let err_msg = format!(
-                "Directory not writable '{}': Permission denied ({})",
-                target_path.display(),
-                e
-            );
+            let err_msg = match lang {
+                crate::i18n::Language::English => format!(
+                    "Directory not writable '{}': Permission denied ({})",
+                    target_path.display(),
+                    e
+                ),
+                crate::i18n::Language::Vietnamese => format!(
+                    "Không có quyền ghi vào thư mục '{}' ({})",
+                    target_path.display(),
+                    e
+                ),
+            };
             self.custom_dir_error = Some(err_msg.clone());
             self.log_debug(&format!("[WARNING] Unsuitable directory: {}", err_msg));
             return;
@@ -379,7 +441,14 @@ impl Em624App {
         };
 
         if let Err(e) = fs::create_dir_all(master_dir.join(".config")) {
-            let err_msg = format!("Failed to create .config in master directory: {}", e);
+            let err_msg = match lang {
+                crate::i18n::Language::English => {
+                    format!("Failed to create .config in master directory: {}", e)
+                }
+                crate::i18n::Language::Vietnamese => {
+                    format!("Không thể tạo .config trong thư mục chính: {}", e)
+                }
+            };
             self.custom_dir_error = Some(err_msg.clone());
             self.log_debug(&format!("[WARNING] {}", err_msg));
             return;
@@ -391,7 +460,17 @@ impl Em624App {
         self.config.save();
         self.custom_dir_error = None;
         em624_driver::debug_log::set_log_path(master_dir.join(".logs/debug.log"));
-        self.status_message = format!("Master data directory updated: {}", master_dir.display());
+        self.status_message = match lang {
+            crate::i18n::Language::English => {
+                format!("Master data directory updated: {}", master_dir.display())
+            }
+            crate::i18n::Language::Vietnamese => {
+                format!(
+                    "Đã cập nhật thư mục dữ liệu chính: {}",
+                    master_dir.display()
+                )
+            }
+        };
         self.log_debug(&format!(
             "[CONFIG] Successfully relocated master data directory to: {}",
             master_dir.display()
@@ -440,9 +519,9 @@ impl Em624App {
                     let v = rf.max(gf).max(bf);
                     let min_c = rf.min(gf).min(bf);
                     let s = if v > 0.0 { (v - min_c) / v } else { 0.0 };
-                    if s > 0.22 && v > 0.16 {
-                        let t = ((s - 0.22) / 0.28).clamp(0.0, 1.0);
-                        let lum = (0.299 * rf + 0.587 * gf + 0.114 * bf) * 0.22;
+                    if s > 0.14 && v > 0.12 {
+                        let t = ((s - 0.14) / 0.20).clamp(0.0, 1.0);
+                        let lum = (0.299 * rf + 0.587 * gf + 0.114 * bf) * 0.18;
                         px[0] = ((rf * (1.0 - t) + lum * t) * 255.0) as u8;
                         px[1] = ((gf * (1.0 - t) + lum * t) * 255.0) as u8;
                         px[2] = ((bf * (1.0 - t) + lum * t) * 255.0) as u8;
@@ -546,13 +625,16 @@ impl Em624App {
         ctx: &egui::Context,
         verified: &crate::font_service::VerifiedFont,
     ) {
+        let lang = self.config.language;
         let fonts_dir = self.config.fonts_dir();
         let _ = fs::create_dir_all(&fonts_dir);
         let filename = format!("{}.ttf", sanitize_font_filename(&verified.display_name));
         let path = fonts_dir.join(filename);
         if let Err(e) = fs::write(&path, &verified.font_bytes) {
-            self.font_check_state =
-                crate::font_service::FontCheckState::Error(format!("Failed to save font: {}", e));
+            self.font_check_state = crate::font_service::FontCheckState::Error(match lang {
+                crate::i18n::Language::English => format!("Failed to save font: {}", e),
+                crate::i18n::Language::Vietnamese => format!("Lưu phông chữ thất bại: {}", e),
+            });
             return;
         }
 
@@ -561,40 +643,105 @@ impl Em624App {
 
         configure_fonts(ctx, Some((&verified.display_name, &verified.font_bytes)));
         ctx.request_repaint();
-        self.status_message = format!("Activated font '{}' globally.", verified.display_name);
+        self.status_message = match lang {
+            crate::i18n::Language::English => {
+                format!("Activated font '{}' globally.", verified.display_name)
+            }
+            crate::i18n::Language::Vietnamese => {
+                format!(
+                    "Đã kích hoạt phông '{}' cho toàn ứng dụng.",
+                    verified.display_name
+                )
+            }
+        };
         trim_working_set();
     }
 
     pub fn reset_to_default_font(&mut self, ctx: &egui::Context) {
+        let lang = self.config.language;
         self.config.custom_font_name = None;
         self.config.save();
         configure_fonts(ctx, None);
         ctx.request_repaint();
         self.font_check_state = crate::font_service::FontCheckState::Idle;
-        self.status_message = "Reset UI font to default (Dosis-Bold).".to_string();
+        self.status_message = tr(
+            lang,
+            "Reset UI font to default (Dosis-Bold).",
+            "Đã đặt lại phông chữ về mặc định (Dosis-Bold).",
+        )
+        .to_string();
         trim_working_set();
     }
 
     pub fn toggle_free_window_resize(&mut self, ctx: &egui::Context, free: bool) {
+        let lang = self.config.language;
         self.config.free_window_resize = free;
         self.config.save();
+        let (min_w, min_h) = if free { (280, 200) } else { (700, 500) };
+        let scale = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let _ = em624_driver::platform::apply_window_sizing_restriction(free, min_w, min_h, scale);
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
+            min_w as f32,
+            min_h as f32,
+        )));
+        self.log_debug(&format!(
+            "[UI_WINDOW] free_window_resize={free} min={min_w}x{min_h}"
+        ));
         if free {
-            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
-                280.0, 200.0,
-            )));
-            self.status_message = "Free window resize unlocked: constraints removed.".to_string();
+            self.status_message = tr(
+                lang,
+                "Free window resize unlocked: native constraints relaxed (280x200).",
+                "Đã mở khóa giới hạn kích thước cửa sổ (tối thiểu 280x200).",
+            )
+            .to_string();
         } else {
-            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
-                700.0, 500.0,
-            )));
-            self.status_message =
-                "Standard window boundaries and ratio constraints restored.".to_string();
+            self.status_message = tr(
+                lang,
+                "Standard window boundaries and ratio constraints restored (700x500).",
+                "Đã khôi phục giới hạn kích thước cửa sổ tiêu chuẩn (700x500).",
+            )
+            .to_string();
         }
     }
 
     pub fn set_window_size_preset(&mut self, ctx: &egui::Context, width: f32, height: f32) {
+        let lang = self.config.language;
+        let scale = ctx.native_pixels_per_point().unwrap_or(1.0);
+        let _ = em624_driver::platform::set_native_window_size(width as u32, height as u32, scale);
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(width, height)));
-        self.status_message = format!("Resized window to {}x{}.", width as u32, height as u32);
+        self.log_debug(&format!(
+            "[UI_WINDOW] preset={}x{}",
+            width as u32, height as u32
+        ));
+        self.status_message = match lang {
+            crate::i18n::Language::English => {
+                format!("Resized window to {}x{}.", width as u32, height as u32)
+            }
+            crate::i18n::Language::Vietnamese => format!(
+                "Đã đổi kích thước cửa sổ thành {}x{}.",
+                width as u32, height as u32
+            ),
+        };
+    }
+}
+
+pub fn compute_auto_zoom(ctx: &egui::Context) -> f32 {
+    if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
+        if mon.y <= 700.0 || mon.x <= 1150.0 {
+            0.80
+        } else if mon.y <= 780.0 || mon.x <= 1320.0 {
+            0.85
+        } else if mon.y <= 920.0 {
+            0.90
+        } else if mon.y <= 1150.0 {
+            1.00
+        } else if mon.y <= 1500.0 {
+            1.15
+        } else {
+            1.25
+        }
+    } else {
+        1.00
     }
 }
 
@@ -612,25 +759,55 @@ impl eframe::App for Em624App {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
             }
         }
+        let watch_lang = self.config.language;
         while let Ok(status) = self.device_rx.try_recv() {
             match status {
                 em624_driver::platform::DeviceStatus::Connected { info, vid, pid } => {
                     self.device_connected = true;
                     self.connected_info = info;
-                    self.status_message = format!(
-                        "E-DRA EM624 connected (VID 0x{:04x}, PID 0x{:04x}).",
+                    self.status_message = tr(
+                        watch_lang,
+                        "E-DRA EM624 connected.",
+                        "Đã kết nối chuột E-DRA EM624.",
+                    )
+                    .to_string();
+                    self.log_debug(&format!(
+                        "[USB_WATCH] Connected: VID=0x{:04x}, PID=0x{:04x}",
                         vid, pid
-                    );
+                    ));
                 }
                 em624_driver::platform::DeviceStatus::Disconnected => {
                     self.device_connected = false;
-                    self.connected_info = "Not detected".to_string();
-                    self.status_message = "Mouse disconnected.".to_string();
+                    self.connected_info =
+                        tr(watch_lang, "Not detected", "Không tìm thấy").to_string();
+                    self.status_message =
+                        tr(watch_lang, "Mouse disconnected.", "Chuột đã ngắt kết nối.").to_string();
                 }
             }
         }
 
-        ctx.set_zoom_factor(self.config.ui_scale);
+        if !self.window_hook_synced {
+            self.window_hook_synced = true;
+            let (min_w, min_h) = if self.config.free_window_resize {
+                (280, 200)
+            } else {
+                (700, 500)
+            };
+            let scale = ctx.native_pixels_per_point().unwrap_or(1.0);
+            let _ = em624_driver::platform::apply_window_sizing_restriction(
+                self.config.free_window_resize,
+                min_w,
+                min_h,
+                scale,
+            );
+        }
+
+        let effective_zoom = if self.config.auto_scale {
+            compute_auto_zoom(ctx)
+        } else {
+            self.config.ui_scale.clamp(0.75, 2.0)
+        };
+        ctx.set_zoom_factor(effective_zoom);
 
         let visuals = match self.config.theme {
             ThemeMode::PitchBlackOled => {
@@ -670,87 +847,136 @@ impl eframe::App for Em624App {
         let prev_tab = self.active_tab;
         egui::Panel::top("top_header").show(ui, |ui| {
             ui.add_space(6.0);
+            const MIN_GAP: f32 = 36.0;
             let avail_w = ui.available_width();
-            let nav_est_w = 700.0_f32;
-            let status_reserve_w = 270.0_f32;
-            let left_pad = ((avail_w - nav_est_w) * 0.5)
-                .clamp(4.0, (avail_w - nav_est_w - status_reserve_w).max(4.0));
+            let min_bar_w = self.top_nav_width + self.top_status_width + MIN_GAP + 16.0;
+            let needs_h_scroll = min_bar_w > avail_w + 1.0;
+            let bar_w = avail_w.max(min_bar_w);
+            let nav_zone_w = (bar_w - self.top_status_width - MIN_GAP).max(self.top_nav_width);
+            let left_pad = ((nav_zone_w - self.top_nav_width) * 0.40)
+                .clamp(8.0, (nav_zone_w - self.top_nav_width).max(8.0));
 
-            ui.horizontal(|ui| {
-                ui.add_space(left_pad);
-                ui.spacing_mut().item_spacing.x = 6.0;
-                self.render_mode_tab_item(ui, true);
-                self.render_mode_tab_item(ui, false);
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::LedLighting,
-                    icon_label_sized(
-                        Icon::Lightbulb,
-                        Strings::tab_led(self.config.language),
-                        15.5,
-                        None,
-                    ),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::MacroManager,
-                    icon_label_sized(
-                        Icon::Code,
-                        Strings::tab_macro(self.config.language),
-                        15.5,
-                        None,
-                    ),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::Advanced,
-                    icon_label_sized(
-                        Icon::Cogs,
-                        Strings::tab_advanced(self.config.language),
-                        15.5,
-                        None,
-                    ),
-                );
-                ui.selectable_value(
-                    &mut self.active_tab,
-                    Tab::Settings,
-                    icon_label_sized(
-                        Icon::Settings,
-                        Strings::tab_settings(self.config.language),
-                        15.5,
-                        None,
-                    ),
-                );
+            ui.scope(|ui| {
+                let scroll = &mut ui.style_mut().spacing.scroll;
+                scroll.floating = false;
+                scroll.bar_width = 7.0;
+                scroll.bar_inner_margin = 8.0;
+                scroll.bar_outer_margin = 2.0;
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(icon_label(
-                            Icon::Refresh,
-                            Strings::check_connection(self.config.language),
-                        ))
-                        .clicked()
-                    {
-                        self.check_connection();
-                    }
+                egui::ScrollArea::horizontal()
+                    .id_salt("top_bar_scroll")
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
+                    .show(ui, |ui| {
+                        ui.set_min_width(bar_w);
+                        ui.horizontal(|ui| {
+                            ui.add_space(left_pad);
+                            let nav_resp = ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                self.render_mode_tab_item(ui, true);
+                                self.render_mode_tab_item(ui, false);
+                                ui.selectable_value(
+                                    &mut self.active_tab,
+                                    Tab::LedLighting,
+                                    icon_label_sized(
+                                        Icon::Lightbulb,
+                                        Strings::tab_led(self.config.language),
+                                        15.5,
+                                        None,
+                                    ),
+                                );
+                                ui.selectable_value(
+                                    &mut self.active_tab,
+                                    Tab::MacroManager,
+                                    icon_label_sized(
+                                        Icon::Code,
+                                        Strings::tab_macro(self.config.language),
+                                        15.5,
+                                        None,
+                                    ),
+                                );
+                                ui.selectable_value(
+                                    &mut self.active_tab,
+                                    Tab::Advanced,
+                                    icon_label_sized(
+                                        Icon::Cogs,
+                                        Strings::tab_advanced(self.config.language),
+                                        15.5,
+                                        None,
+                                    ),
+                                );
+                                ui.selectable_value(
+                                    &mut self.active_tab,
+                                    Tab::Settings,
+                                    icon_label_sized(
+                                        Icon::Settings,
+                                        Strings::tab_settings(self.config.language),
+                                        15.5,
+                                        None,
+                                    ),
+                                );
+                            });
+                            let measured_nav = nav_resp.response.rect.width().max(200.0);
+                            if (measured_nav - self.top_nav_width).abs() > 1.0 {
+                                self.top_nav_width = measured_nav;
+                                ctx.request_repaint();
+                            }
 
-                    let (dot_col, status_lbl, status_icon) = if self.device_connected {
-                        (
-                            Color32::from_rgb(46, 213, 115),
-                            Strings::connected(self.config.language),
-                            Icon::Check,
-                        )
-                    } else {
-                        (
-                            Color32::from_rgb(255, 71, 87),
-                            Strings::disconnected(self.config.language),
-                            Icon::Times,
-                        )
-                    };
-                    let (rect, _) =
-                        ui.allocate_exact_size(Vec2::new(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 4.0, dot_col);
-                    ui.label(icon_label_colored(status_icon, status_lbl, dot_col));
-                });
+                            ui.add_space(MIN_GAP);
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let status_resp = ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        let (dot_col, status_lbl, status_icon) =
+                                            if self.device_connected {
+                                                (
+                                                    Color32::from_rgb(46, 213, 115),
+                                                    Strings::connected(self.config.language),
+                                                    Icon::Check,
+                                                )
+                                            } else {
+                                                (
+                                                    Color32::from_rgb(255, 71, 87),
+                                                    Strings::disconnected(self.config.language),
+                                                    Icon::Times,
+                                                )
+                                            };
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(10.0, 10.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(rect.center(), 4.0, dot_col);
+                                        ui.label(icon_label_colored(
+                                            status_icon,
+                                            status_lbl,
+                                            dot_col,
+                                        ));
+                                        if ui
+                                            .button(icon_label(
+                                                Icon::Refresh,
+                                                Strings::check_connection(self.config.language),
+                                            ))
+                                            .clicked()
+                                        {
+                                            self.check_connection();
+                                        }
+                                    });
+                                    let measured_status =
+                                        status_resp.response.rect.width().max(180.0);
+                                    if (measured_status - self.top_status_width).abs() > 1.0 {
+                                        self.top_status_width = measured_status;
+                                        ctx.request_repaint();
+                                    }
+                                },
+                            );
+                        });
+                        if needs_h_scroll {
+                            ui.add_space(4.0);
+                        }
+                    });
             });
             ui.add_space(6.0);
         });
@@ -768,6 +994,7 @@ impl eframe::App for Em624App {
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::both()
                 .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
                 .show(ui, |ui| match self.active_tab {
                     Tab::GameMode => self.render_button_mode_tab(ui, true),
                     Tab::OfficeMode => self.render_button_mode_tab(ui, false),

@@ -177,7 +177,7 @@ enum Commands {
     },
     /// Rebind physical button slot (1..=12) on Gaming, Office, or both tables
     Rebind {
-        /// Button slot (1..=12; physical switches: 1=L, 2=Fwd, 4=R, 5=Back, 7=Mid, 8=DPI-, 9=DPI+)
+        /// Button slot (1..=12; physical switches: 1=Left[1], 4=Right[2], 7=Mid[3], 5=Fwd[4], 2=Back[5], 6=DPI+[6], 9=DPI-[7])
         #[arg(long)]
         slot: u8,
         /// Action spec (e.g. 'left', 'right', 'middle', 'forward', 'back', 'fire', 'dpi-loop', 'key:ctrl+shift+s', 'media:vol+', 'macro:0x01f0', 'raw:01,01,00,00', 'none')
@@ -444,18 +444,20 @@ pub fn parse_rebind_action(spec: &str) -> Result<[u8; 4]> {
         "left" => return Ok([0x01, 0x01, 0x00, 0x00]),
         "right" => return Ok([0x01, 0x02, 0x00, 0x00]),
         "middle" => return Ok([0x01, 0x04, 0x00, 0x00]),
-        "forward" => return Ok([0x01, 0x08, 0x00, 0x02]),
-        "back" | "backward" => return Ok([0x01, 0x10, 0x00, 0x00]),
+        "forward" => return Ok([0x01, 0x10, 0x00, 0x00]),
+        "back" | "backward" => return Ok([0x01, 0x08, 0x00, 0x00]),
         "scroll-up" => return Ok([0x01, 0x00, 0x01, 0x00]),
         "scroll-down" => return Ok([0x01, 0x00, 0xff, 0x00]),
         "double-click" => return Ok([0x06, 0x01, 0x02, 0x1e]),
         "fire" => return Ok([0x06, 0x92, 0x00, 0x1e]),
-        "dpi-loop" => return Ok([0x08, 0x00, 0x00, 0x00]),
-        "dpi-plus" => return Ok([0x09, 0x02, 0x00, 0x00]),
-        "dpi-minus" => return Ok([0x09, 0x03, 0x00, 0x00]),
-        "office-mode" => return Ok([0x09, 0x00, 0x00, 0x00]),
-        "gaming-mode" => return Ok([0x09, 0x01, 0x00, 0x00]),
-        "led-mode" => return Ok([0x0a, 0x01, 0x00, 0x00]),
+        "dpi-loop" => return Ok([0x09, 0x00, 0x00, 0x00]),
+        "dpi-plus" => return Ok([0x09, 0x01, 0x00, 0x00]),
+        "dpi-minus" => return Ok([0x09, 0x02, 0x00, 0x00]),
+        "office-mode" => return Ok([0x07, 0x80, 0x00, 0x00]),
+        "gaming-mode" => return Ok([0x07, 0x81, 0x00, 0x00]),
+        "mode-cycle" => return Ok([0x07, 0x00, 0x00, 0x00]),
+        "led-toggle" | "led-off" => return Ok([0x08, 0x00, 0x00, 0x00]),
+        "led-mode" => return Ok([0x0e, 0x00, 0x00, 0x00]),
         "none" | "disable" => return Ok([0x00, 0x00, 0x00, 0x00]),
         _ => {}
     }
@@ -1242,6 +1244,42 @@ mod tests {
         assert_eq!(
             parse_rebind_action("macro:0x01f0").unwrap(),
             [0x10, 0x01, 0xf0, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("dpi-loop").unwrap(),
+            [0x09, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("dpi-plus").unwrap(),
+            [0x09, 0x01, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("dpi-minus").unwrap(),
+            [0x09, 0x02, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("office-mode").unwrap(),
+            [0x07, 0x80, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("gaming-mode").unwrap(),
+            [0x07, 0x81, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("led-toggle").unwrap(),
+            [0x08, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("forward").unwrap(),
+            [0x01, 0x10, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("backward").unwrap(),
+            [0x01, 0x08, 0x00, 0x00]
+        );
+        assert_eq!(
+            parse_rebind_action("led-mode").unwrap(),
+            [0x0e, 0x00, 0x00, 0x00]
         );
         assert!(parse_rebind_action("macro:0x0010").is_err());
     }

@@ -130,7 +130,7 @@ Decompilation of `EM624 Mouse.exe` (`0x0059bc8c`, `0x005a0000`, `0x005606a8`) re
 - **Active Mode Selector**: Offset `0x00A4` (`0x00` = Office Mode, `0x01` = Gaming Mode).
 
 #### Key Record Layout: `[Type, Param1, Param2, Param3]`
-- `0x01` (Mouse): Param1 `0x01` = Left, `0x02` = Right, `0x04` = Middle, `0x08` = Forward (Side 1), `0x10` = Backward (Side 2).
+- `0x01` (Mouse): Param1 `0x01` = Left, `0x02` = Right, `0x04` = Middle, `0x08` = Backward (Side 2), `0x10` = Forward (Side 1).
 - `0x02` (Keyboard): Param1 = Modifier (`0x01`=Ctrl, `0x02`=Shift, `0x04`=Alt, `0x08`=Win), Param2 = Keycode.
 - `0x03` (Media / Consumer): Param2 `0xb5` = Next Track, `0xcd` = Play/Pause, `0xe9` = Vol+, `0xea` = Vol-.
 - `0x06` (CPI): Param1 `0x12` or `0x92` = CPI Loop.

@@ -100,6 +100,19 @@ pub fn start_device_monitor() -> Receiver<DeviceStatus> {
     rx
 }
 
+pub fn apply_window_sizing_restriction(
+    _free_resize: bool,
+    _min_w: u32,
+    _min_h: u32,
+    _scale_factor: f32,
+) -> Result<()> {
+    Ok(())
+}
+
+pub fn set_native_window_size(_client_w: u32, _client_h: u32, _scale_factor: f32) -> Result<()> {
+    Ok(())
+}
+
 pub fn listen_raw_input(_timeout: Option<u64>) -> Result<()> {
     bail!("Hardware packet sniffer not supported on this operating system");
 }

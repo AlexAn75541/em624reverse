@@ -1,7 +1,6 @@
 use super::Em624App;
-use crate::i18n::{Language, Strings};
+use crate::i18n::{tr, Language, Strings};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
-use em624_driver::profile::{format_hid_key_name, format_modifiers};
 
 #[derive(Clone, Copy)]
 pub struct MouseCardLayout {
@@ -51,17 +50,17 @@ impl Em624App {
         let avail_w = ui.available_width();
         let avail_h = ui.available_height();
 
-        let col1_w = (avail_w * 0.36).clamp(300.0, 400.0);
-        let gap_x = 24.0;
-        let max_photo_w = (avail_w - col1_w - gap_x - 32.0).clamp(260.0, 460.0);
-        let max_photo_h = (avail_h - 32.0).clamp(280.0, 620.0);
+        let col1_w = (avail_w * 0.36).clamp(270.0, 390.0);
+        let gap_x = 20.0;
+        let max_photo_w = (avail_w - col1_w - gap_x - 20.0).clamp(240.0, 460.0);
+        let max_photo_h = (avail_h - 16.0).clamp(260.0, 600.0);
         let photo_layout = compute_mouse_card_layout(max_photo_w, max_photo_h);
 
         let total_group_w = col1_w + gap_x + photo_layout.card_w;
-        let left_margin = ((avail_w - total_group_w) * 0.5).max(12.0);
-        let bindings_est_h = 430.0;
+        let left_margin = ((avail_w - total_group_w) * 0.5).max(8.0);
+        let bindings_est_h = 462.0;
         let group_h = photo_layout.card_h.max(bindings_est_h);
-        let top_margin = ((avail_h - group_h) * 0.5).max(12.0);
+        let top_margin = ((avail_h - group_h) * 0.5).max(6.0);
         let left_col_top_pad = ((group_h - bindings_est_h) * 0.5).max(0.0);
         let right_col_top_pad = ((group_h - photo_layout.card_h) * 0.5).max(0.0);
 
@@ -75,18 +74,10 @@ impl Em624App {
                 ui.set_min_width(col1_w);
                 ui.set_max_width(col1_w);
                 ui.add_space(left_col_top_pad);
-                ui.horizontal(|ui| {
-                    ui.heading(format!(
-                        "{} [UNFINISHED]",
-                        if is_gaming {
-                            Strings::game_mode_title(lang)
-                        } else {
-                            Strings::office_mode_title(lang)
-                        }
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.render_mode_load_button(ui, is_gaming);
-                    });
+                ui.heading(if is_gaming {
+                    Strings::game_mode_title(lang)
+                } else {
+                    Strings::office_mode_title(lang)
                 });
                 ui.label(
                     egui::RichText::new(Strings::select_key_hint(lang))
@@ -108,27 +99,27 @@ impl Em624App {
                         (1, "[1] Left Click"),
                         (4, "[2] Right Click"),
                         (7, "[3] Middle Click"),
-                        (2, "[4] Forward (Side 1)"),
-                        (5, "[5] Backward (Side 2)"),
-                        (9, "[6] DPI + (Top Front)"),
-                        (8, "[7] DPI - (Top Back)"),
+                        (5, "[4] Forward (Side 1)"),
+                        (2, "[5] Backward (Side 2)"),
+                        (6, "[6] DPI + (Top Front)"),
+                        (9, "[7] DPI - (Top Back)"),
                     ],
                     Language::Vietnamese => [
                         (1, "[1] Chuột Trái"),
                         (4, "[2] Chuột Phải"),
                         (7, "[3] Con Lăn (Giữa)"),
-                        (2, "[4] Tiến (Hông 1)"),
-                        (5, "[5] Lùi (Hông 2)"),
-                        (9, "[6] DPI + (Nút trên 1)"),
-                        (8, "[7] DPI - (Nút trên 2)"),
+                        (5, "[4] Tiến (Hông 1)"),
+                        (2, "[5] Lùi (Hông 2)"),
+                        (6, "[6] DPI + (Nút trên 1)"),
+                        (9, "[7] DPI - (Nút trên 2)"),
                     ],
                 };
 
                 for (slot_idx, label) in display_order {
                     let desc = if let Some(b) = buttons.iter().find(|b| b.key_number == slot_idx as u8) {
-                        format_binding_desc(&[b.key_type, b.param1, b.param2, b.param3])
+                        Strings::format_binding_desc(&[b.key_type, b.param1, b.param2, b.param3], lang)
                     } else {
-                        "Disabled".to_string()
+                        tr(lang, "Disabled", "Vô hiệu hóa").to_string()
                     };
 
                     let is_selected = self.selected_slot == slot_idx;
@@ -177,16 +168,22 @@ impl Em624App {
                     });
 
                     let interact_rect = response.response.rect;
-                    let is_hovered = ui.rect_contains_pointer(interact_rect);
+                    let row_resp = ui.interact(
+                        interact_rect,
+                        ui.scope_id().with(("btn_row", slot_idx, is_gaming)),
+                        egui::Sense::click(),
+                    );
 
-                    if is_hovered {
+                    if row_resp.hovered() {
                         self.hovered_button = Some(slot_idx);
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
 
-                    if response.response.clicked() {
+                    if row_resp.double_clicked() {
                         self.selected_slot = slot_idx;
                         self.init_rebind_modal(slot_idx, is_gaming);
+                    } else if row_resp.clicked() {
+                        self.selected_slot = slot_idx;
                     }
 
                     ui.add_space(4.0);
@@ -207,13 +204,17 @@ impl Em624App {
                         .fill(pal.accent)
                         .corner_radius(6.0),
                     )
-                    .on_hover_text(
+                    .on_hover_text(tr(
+                        lang,
                         "Click to remap this physical mouse button using standard, media, macro, or keyboard hotkeys.",
-                    )
+                        "Nhấn để gán lại chức năng cho nút chuột này (chuột, phím đơn, tổ hợp, đa phương tiện hoặc macro).",
+                    ))
                     .clicked()
                 {
                     self.init_rebind_modal(self.selected_slot, is_gaming);
                 }
+                ui.add_space(6.0);
+                self.render_mode_load_button(ui, is_gaming, Vec2::new(col1_w, 36.0));
             });
 
             ui.add_space(gap_x);
@@ -238,6 +239,7 @@ impl Em624App {
         is_gaming: bool,
         layout: MouseCardLayout,
     ) {
+        let lang = self.config.language;
         let pal = self.palette();
         let img_w = layout.img_w;
         let img_h = layout.img_h;
@@ -278,34 +280,36 @@ impl Em624App {
         let w = img_rect.width();
         let h = img_rect.height();
 
-        let pt_left = Pos2::new(img_min.x + 0.297 * w, img_min.y + 0.201 * h);
-        let pt_right = Pos2::new(img_min.x + 0.703 * w, img_min.y + 0.201 * h);
-        let pt_wheel = Pos2::new(img_min.x + 0.500 * w, img_min.y + 0.188 * h);
-        let pt_fwd = Pos2::new(img_min.x + 0.095 * w, img_min.y + 0.431 * h);
-        let pt_back = Pos2::new(img_min.x + 0.108 * w, img_min.y + 0.527 * h);
-        let pt_dpi_plus = Pos2::new(img_min.x + 0.500 * w, img_min.y + 0.385 * h + 20.0 * scale);
-        let pt_dpi_minus = Pos2::new(img_min.x + 0.500 * w, img_min.y + 0.455 * h + 20.0 * scale);
+        // Physical switch coordinates matching assets/damouse.png (148..444 x 40..562 crop).
+        let pt_left = Pos2::new(img_min.x + 0.285 * w, img_min.y + 0.220 * h);
+        let pt_right = Pos2::new(img_min.x + 0.685 * w, img_min.y + 0.220 * h);
+        let pt_wheel = Pos2::new(img_min.x + 0.484 * w, img_min.y + 0.270 * h);
+        let pt_fwd = Pos2::new(img_min.x + 0.075 * w, img_min.y + 0.380 * h);
+        let pt_back = Pos2::new(img_min.x + 0.098 * w, img_min.y + 0.495 * h);
+        let pt_dpi_plus = Pos2::new(img_min.x + 0.483 * w, img_min.y + 0.440 * h);
+        let pt_dpi_minus = Pos2::new(img_min.x + 0.483 * w, img_min.y + 0.522 * h);
 
-        let badge_left = Pos2::new(pt_left.x - 28.0 * scale, pt_left.y - 20.0 * scale);
-        let badge_right = Pos2::new(pt_right.x + 28.0 * scale, pt_right.y - 20.0 * scale);
+        let badge_left = Pos2::new(img_min.x - 24.0 * scale, pt_left.y - 10.0 * scale);
+        let badge_right = Pos2::new(img_rect.max.x + 24.0 * scale, pt_right.y - 10.0 * scale);
         let badge_wheel = Pos2::new(pt_wheel.x, img_min.y - 14.0 * scale);
-        let badge_fwd = Pos2::new(img_min.x - 22.0 * scale, pt_fwd.y);
-        let badge_back = Pos2::new(img_min.x - 22.0 * scale, pt_back.y);
-        let badge_dpi_plus = Pos2::new(pt_dpi_plus.x + 36.0 * scale, pt_dpi_plus.y - 8.0 * scale);
+        let badge_fwd = Pos2::new(img_min.x - 24.0 * scale, pt_fwd.y - 4.0 * scale);
+        let badge_back = Pos2::new(img_min.x - 24.0 * scale, pt_back.y + 8.0 * scale);
+        let badge_dpi_plus = Pos2::new(img_rect.max.x + 24.0 * scale, pt_dpi_plus.y - 8.0 * scale);
         let badge_dpi_minus =
-            Pos2::new(pt_dpi_minus.x + 36.0 * scale, pt_dpi_minus.y + 8.0 * scale);
+            Pos2::new(img_rect.max.x + 24.0 * scale, pt_dpi_minus.y + 10.0 * scale);
 
         let anchors: [(u8, usize, Pos2, Pos2); 7] = [
             (1, 1, badge_left, pt_left),
             (2, 4, badge_right, pt_right),
             (3, 7, badge_wheel, pt_wheel),
-            (4, 2, badge_fwd, pt_fwd),
-            (5, 5, badge_back, pt_back),
-            (6, 9, badge_dpi_plus, pt_dpi_plus),
-            (7, 8, badge_dpi_minus, pt_dpi_minus),
+            (4, 5, badge_fwd, pt_fwd),
+            (5, 2, badge_back, pt_back),
+            (6, 6, badge_dpi_plus, pt_dpi_plus),
+            (7, 9, badge_dpi_minus, pt_dpi_minus),
         ];
 
-        let mut clicked_slot = None;
+        let mut selected_only_slot = None;
+        let mut dbl_clicked_slot = None;
 
         for (btn_num, slot_idx, badge_pos, physical_pos) in &anchors {
             let is_hovered = self.hovered_button == Some(*slot_idx);
@@ -320,22 +324,35 @@ impl Em624App {
             let badge_rect = Rect::from_center_size(*badge_pos, Vec2::splat(radius * 2.0));
             let switch_rect = Rect::from_center_size(*physical_pos, Vec2::splat(18.0 * scale));
 
-            let pointer_pos = ui.input(|i| i.pointer.hover_pos());
-            let is_pointer_over =
-                pointer_pos.is_some_and(|p| badge_rect.contains(p) || switch_rect.contains(p));
+            let badge_resp = ui.interact(
+                badge_rect,
+                ui.scope_id().with(("mouse_badge", *slot_idx, is_gaming)),
+                egui::Sense::click(),
+            );
+            let switch_resp = ui.interact(
+                switch_rect,
+                ui.scope_id().with(("mouse_switch", *slot_idx, is_gaming)),
+                egui::Sense::click(),
+            );
+
+            let is_pointer_over = badge_resp.hovered() || switch_resp.hovered();
+            if badge_resp.double_clicked() || switch_resp.double_clicked() {
+                dbl_clicked_slot = Some(*slot_idx);
+            } else if badge_resp.clicked() || switch_resp.clicked() {
+                selected_only_slot = Some(*slot_idx);
+            }
 
             if is_pointer_over {
                 self.hovered_button = Some(*slot_idx);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                if ui.input(|i| i.pointer.primary_clicked()) {
-                    clicked_slot = Some(*slot_idx);
-                }
 
-                let binding_text = if is_gaming {
-                    &self.profile.gaming_buttons[slot_idx - 1].description
+                let b = if is_gaming {
+                    &self.profile.gaming_buttons[slot_idx - 1]
                 } else {
-                    &self.profile.office_buttons[slot_idx - 1].description
+                    &self.profile.office_buttons[slot_idx - 1]
                 };
+                let binding_text =
+                    Strings::format_binding_desc(&[b.key_type, b.param1, b.param2, b.param3], lang);
                 egui::Tooltip::always_open(
                     ui.ctx().clone(),
                     ui.layer_id(),
@@ -344,19 +361,30 @@ impl Em624App {
                 )
                 .show(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("Switch {}: {}", btn_num, binding_text))
-                            .strong()
-                            .color(Color32::from_rgb(0, 242, 254)),
+                        egui::RichText::new(match lang {
+                            Language::English => format!("Switch {}: {}", btn_num, binding_text),
+                            Language::Vietnamese => format!("Nút {}: {}", btn_num, binding_text),
+                        })
+                        .strong()
+                        .color(Color32::from_rgb(0, 242, 254)),
                     );
                     ui.label(
-                        egui::RichText::new("Hardware: Huano Blue Shell 50M Click Rated")
-                            .small()
-                            .color(Color32::from_rgb(140, 160, 190)),
+                        egui::RichText::new(tr(
+                            lang,
+                            "Hardware: Huano Blue Shell 50M Click Rated",
+                            "Phần cứng: Switch Huano Blue Shell 50 triệu lần nhấn",
+                        ))
+                        .small()
+                        .color(Color32::from_rgb(140, 160, 190)),
                     );
                     ui.label(
-                        egui::RichText::new("Click to configure rebind")
-                            .small()
-                            .color(Color32::from_rgb(46, 213, 115)),
+                        egui::RichText::new(tr(
+                            lang,
+                            "Click to select, double-click to remap",
+                            "Nhấn để chọn, nhấp đúp để gán lại phím",
+                        ))
+                        .small()
+                        .color(Color32::from_rgb(46, 213, 115)),
                     );
                 });
             }
@@ -417,91 +445,88 @@ impl Em624App {
             );
         }
 
-        if let Some(slot) = clicked_slot {
+        if let Some(slot) = dbl_clicked_slot {
             self.selected_slot = slot;
             self.init_rebind_modal(slot, is_gaming);
+        } else if let Some(slot) = selected_only_slot {
+            self.selected_slot = slot;
         }
-    }
-}
-
-pub fn format_binding_desc(bytes: &[u8; 4]) -> String {
-    let key_type = bytes[0];
-    let p1 = bytes[1];
-    let p2 = bytes[2];
-    let p3 = bytes[3];
-    match key_type {
-        0x01 => match (p1, p2) {
-            (0x01, _) => "Left Click".to_string(),
-            (0x02, _) => "Right Click".to_string(),
-            (0x04, _) => "Middle Click".to_string(),
-            (0x08, _) => "Forward (Side 1)".to_string(),
-            (0x10, _) => "Backward (Side 2)".to_string(),
-            (0x00, 0x01) => "Scroll Up".to_string(),
-            (0x00, 0xff) => "Scroll Down".to_string(),
-            (other, _) => format!("Mouse Button 0x{:02x}", other),
-        },
-        0x02 => {
-            let mod_str = format_modifiers(p1);
-            let key_name = format_hid_key_name(p2);
-            if key_name == "Unknown Key" {
-                format!("Key: {}0x{:02x}", mod_str, p2)
-            } else {
-                format!("Key: {}{}", mod_str, key_name)
-            }
-        }
-        0x03 => match (p1, p2) {
-            (0xb5, 0x00) | (0x00, 0xb5) => "Media: Next Track".to_string(),
-            (0xb6, 0x00) | (0x00, 0xb6) => "Media: Prev Track".to_string(),
-            (0xb7, 0x00) | (0x00, 0xb7) => "Media: Stop".to_string(),
-            (0xcd, 0x00) | (0x00, 0xcd) => "Media: Play/Pause".to_string(),
-            (0xe2, 0x00) | (0x00, 0xe2) => "Media: Mute".to_string(),
-            (0xe9, 0x00) | (0x00, 0xe9) => "Media: Vol+".to_string(),
-            (0xea, 0x00) | (0x00, 0xea) => "Media: Vol-".to_string(),
-            (0x83, 0x01) | (0x01, 0x83) => "Media: Player".to_string(),
-            (0x23, 0x02) | (0x02, 0x23) | (0x00, 0x81) => "Browser: Home".to_string(),
-            (0x27, 0x02) | (0x02, 0x27) | (0x00, 0x82) => "Browser: Refresh".to_string(),
-            (0x24, 0x02) | (0x02, 0x24) | (0x00, 0x83) => "Browser: Back".to_string(),
-            (0x25, 0x02) | (0x02, 0x25) | (0x00, 0x84) => "Browser: Forward".to_string(),
-            (0x8a, 0x01) | (0x01, 0x8a) | (0x00, 0x8a) => "App: Mail".to_string(),
-            (0x92, 0x01) | (0x01, 0x92) | (0x00, 0x92) => "App: Calculator".to_string(),
-            (0x94, 0x01) | (0x01, 0x94) | (0x00, 0x94) => "App: My Computer".to_string(),
-            _ => format!("Consumer 0x{:02x}{:02x}", p1, p2),
-        },
-        0x06 => {
-            if p1 == 0x01 && p2 == 0x02 {
-                "Double Click (Left x2)".to_string()
-            } else {
-                "Fire Key (Rapid Burst)".to_string()
-            }
-        }
-        0x07 => match p1 {
-            0x80 => "LED ON/OFF Toggle".to_string(),
-            0x81 => "LED Mode Cycle".to_string(),
-            other => format!("ACPI 0x{:02x}", other),
-        },
-        0x08 => "DPI Loop (Cycle All)".to_string(),
-        0x09 => match p1 {
-            0x00 => "Office Mode Switch".to_string(),
-            0x01 => "Gaming Mode Switch".to_string(),
-            0x02 => "DPI +".to_string(),
-            0x03 => "DPI -".to_string(),
-            other => format!("Fn 0x{:02x}", other),
-        },
-        0x0a => "LED Mode Cycle".to_string(),
-        0x05 => format!("Macro #{}", p2.saturating_add(1)),
-        0x10 => {
-            let off = u16::from_be_bytes([p1, p2]);
-            if p3 == 0 {
-                format!("Macro (@0x{:04X})", off)
-            } else {
-                format!("Macro (@0x{:04X}, {}B)", off, p3)
-            }
-        }
-        0x00 => "Disabled (None)".to_string(),
-        other => format!("Type 0x{:02x}", other),
     }
 }
 
 pub fn slot_idx_to_button_num(slot_idx: usize) -> u8 {
-    slot_idx as u8
+    match slot_idx {
+        1 => 1,
+        4 => 2,
+        7 => 3,
+        5 => 4,
+        2 => 5,
+        6 => 6,
+        9 => 7,
+        other => other as u8,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_slots_to_relative_button_numbers_1_to_7() {
+        let mapped: Vec<u8> = [1, 4, 7, 5, 2, 6, 9]
+            .into_iter()
+            .map(slot_idx_to_button_num)
+            .collect();
+        assert_eq!(mapped, vec![1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn dailyuse_gaming_buttons_match_stock_exe_screenshot() {
+        let baseline = include_bytes!("../../../../exampleProfiles/DailyUse.bin");
+        let profile = em624_driver::profile::MouseProfile::from_bytes(baseline).unwrap();
+        let descs: Vec<(u8, String)> = [1usize, 4, 7, 5, 2, 6, 9]
+            .into_iter()
+            .map(|slot_idx| {
+                let b = &profile.gaming_buttons[slot_idx - 1];
+                (
+                    slot_idx_to_button_num(slot_idx),
+                    Strings::format_binding_desc(
+                        &[b.key_type, b.param1, b.param2, b.param3],
+                        Language::English,
+                    ),
+                )
+            })
+            .collect();
+        assert_eq!(
+            descs,
+            vec![
+                (1, "Left Click".to_string()),
+                (2, "Right Click".to_string()),
+                (3, "Middle Click".to_string()),
+                (4, "Key: Win+D".to_string()),
+                (5, "Key: Shift+Win+S".to_string()),
+                (6, "Office Mode Switch".to_string()),
+                (7, "LED ON/OFF Toggle".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn formats_stock_opcodes_without_raw_hex_ui() {
+        let cases = [
+            ([0x09, 0x00, 0x00, 0x00], "DPI Loop (Cycle All)"),
+            ([0x09, 0x01, 0x00, 0x00], "DPI +"),
+            ([0x09, 0x02, 0x00, 0x00], "DPI -"),
+            ([0x07, 0x80, 0x00, 0x00], "Office Mode Switch"),
+            ([0x07, 0x81, 0x00, 0x00], "Gaming Mode Switch"),
+            ([0x07, 0x00, 0x00, 0x00], "Mode Cycle"),
+            ([0x08, 0x00, 0x00, 0x00], "LED ON/OFF Toggle"),
+            ([0x0e, 0x00, 0x00, 0x00], "LED Mode Switch"),
+        ];
+        for (bytes, expected) in cases {
+            let text = Strings::format_binding_desc(&bytes, Language::English);
+            assert_eq!(text, expected);
+            assert!(!text.contains("0x"));
+        }
+    }
 }

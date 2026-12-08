@@ -1,3 +1,5 @@
+use em624_driver::macro_engine::{ModifierKey, MouseButton};
+use em624_driver::profile::{format_hid_key_name, format_modifiers};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Serialize, Deserialize, Default)]
@@ -8,11 +10,23 @@ pub enum Language {
 }
 
 impl Language {
+    pub const ALL: [Language; 2] = [Language::English, Language::Vietnamese];
+
     pub fn name(self) -> &'static str {
         match self {
             Language::English => "English",
             Language::Vietnamese => "Tiếng Việt",
         }
+    }
+}
+
+/// Pick localized text by active `Language`. Exhaustive `match` guarantees
+/// compile-time enforcement whenever a new language is added.
+#[inline]
+pub fn tr<'a>(lang: Language, en: &'a str, vi: &'a str) -> &'a str {
+    match lang {
+        Language::English => en,
+        Language::Vietnamese => vi,
     }
 }
 
@@ -103,6 +117,21 @@ impl Strings {
         }
     }
 
+    pub fn btn_flash_and_replug(lang: Language) -> &'static str {
+        match lang {
+            Language::English => "Flash & Soft-Replug",
+            Language::Vietnamese => "Nạp & Cắm lại mềm",
+        }
+    }
+
+    pub fn active_apply_btn_name(lang: Language, hybrid: bool) -> &'static str {
+        if hybrid {
+            Self::btn_flash_and_replug(lang)
+        } else {
+            Self::btn_flash(lang)
+        }
+    }
+
     pub fn btn_mode_gaming(lang: Language) -> &'static str {
         match lang {
             Language::English => "Mode: [Gaming]",
@@ -165,8 +194,12 @@ impl Strings {
 
     pub fn select_key_hint(lang: Language) -> &'static str {
         match lang {
-            Language::English => "Select a key below, then click 'Change Key Bind':",
-            Language::Vietnamese => "Chọn một phím bên dưới, rồi bấm 'Đổi phím gán':",
+            Language::English => {
+                "Click a key to select, or double-click / press 'Change Key Bind' to remap:"
+            }
+            Language::Vietnamese => {
+                "Nhấn để chọn phím, hoặc nhấp đúp / bấm 'Đổi phím gán' để cấu hình:"
+            }
         }
     }
 
@@ -323,13 +356,10 @@ impl Strings {
     }
 
     pub fn safety_desc(lang: Language) -> &'static str {
+        // Controls for SunplusIT SPCP6651B MCU and SPCP6662 optical sensor.
         match lang {
-            Language::English => {
-                "Safety controls for SunplusIT SPCP6651B MCU and SPCP6662 optical sensor:"
-            }
-            Language::Vietnamese => {
-                "Kiểm soát an toàn cho vi điều khiển SunplusIT SPCP6651B và cảm biến SPCP6662:"
-            }
+            Language::English => "Safety controls for mouse firmware and optical sensor:",
+            Language::Vietnamese => "Kiểm soát an toàn cho firmware chuột và cảm biến quang học:",
         }
     }
 
@@ -349,8 +379,8 @@ impl Strings {
 
     pub fn about_desc(lang: Language) -> &'static str {
         match lang {
-            Language::English => "E-DRA EM624 Mouse Configurator is an open-source, lightweight native configurator paired with em624-driver and em624-cli, built by reverse-engineering the stock SunplusIT firmware and USB HID protocol. It provides fast, offline profile management, calibrated 15-step DPI tuning, switch remapping, hardware macros, and EEPROM flashing without web protocols or background bloat.",
-            Language::Vietnamese => "E-DRA EM624 Mouse Configurator là trình cấu hình mã nguồn mở, siêu nhẹ đi kèm em624-driver và em624-cli, được phát triển bằng kỹ thuật dịch ngược firmware và giao thức USB HID của SunplusIT. Hỗ trợ quản lý hồ sơ ngoại tuyến, tinh chỉnh 15 mức DPI chuẩn xác, gán lại nút bấm phần cứng, macro và nạp EEPROM không dùng giao thức web.",
+            Language::English => "E-DRA EM624 Mouse Configurator is an open-source, lightweight native configurator paired with em624-driver and em624-cli, built by reverse-engineering the stock firmware and USB HID protocol. It provides fast, offline profile management, calibrated 15-step DPI tuning, switch remapping, hardware macros, and onboard profile flashing without web protocols or background bloat.",
+            Language::Vietnamese => "E-DRA EM624 Mouse Configurator là trình cấu hình mã nguồn mở, siêu nhẹ đi kèm em624-driver và em624-cli, được phát triển bằng kỹ thuật dịch ngược firmware và giao thức USB HID. Hỗ trợ quản lý hồ sơ ngoại tuyến, tinh chỉnh 15 mức DPI chuẩn xác, gán lại nút bấm phần cứng, macro và nạp hồ sơ trực tiếp vào chuột không dùng giao thức web.",
         }
     }
 
@@ -381,9 +411,10 @@ impl Strings {
         // Legacy warning body kept commented out:
         // "Always inspect custom profiles before flashing. If optical tracking axes or button mappings behave unexpectedly after flashing, use the recovery actions below or restore DailyUse.em624 via em624-cli."
         // "Luôn kiểm tra hồ sơ trước khi nạp vào chuột. Nếu hướng cảm biến hoặc nút bấm hoạt động bất thường sau khi nạp, dùng công cụ khôi phục bên dưới hoặc nạp lại DailyUse.em624 bằng em624-cli."
+        // Hardware refs: 2048B EEPROM, orientation register 0x0006=0x7F, macro region 0x01F0..0x03EF.
         match lang {
-            Language::English => "Verified: 2048B EEPROM read/write/checksums, DPI stages, sensor orientation (0x0006=0x7F), and macro packing (0x01F0..0x03EF). Unfinished / awaiting hardware check: Key Bindings, LED register sync (opt-in below), USB Polling Rate, Fire Key, and Linux pointer speed.",
-            Language::Vietnamese => "Đã kiểm chứng: Đọc/ghi EEPROM 2048B & checksum, các mức DPI, hướng cảm biến (0x0006=0x7F), đóng gói macro (0x01F0..0x03EF). Chưa hoàn thiện / cần kiểm tra trên chuột: Gán phím, đồng bộ LED, tần số USB Polling Rate, Fire Key và tốc độ trỏ trên Linux.",
+            Language::English => "Verified: Onboard profile read/write/checksums, DPI stages, LED modes/speed/brightness, keybinds, sensor orientation guard, macro packing, and firmware soft-replug. Unfinished / awaiting hardware check: USB Polling Rate, Fire Key auxiliary burst, and Linux pointer speed.",
+            Language::Vietnamese => "Đã kiểm chứng: Đọc/ghi hồ sơ bộ nhớ chuột & checksum, các mức DPI, chế độ/tốc độ/độ sáng LED, gán phím, bảo vệ hướng cảm biến, đóng gói macro và cắm lại USB qua firmware. Chưa hoàn thiện / cần kiểm tra: Tần số USB Polling Rate, chuỗi Fire Key phụ và tốc độ trỏ trên Linux.",
         }
     }
 
@@ -399,9 +430,10 @@ impl Strings {
     pub fn active_dev_mitigation_axes(lang: Language) -> &'static str {
         // Legacy axes guideline kept commented out:
         // "• Inverted / Swapped Sensor Tracking: The driver enforces standard 180° PCB orientation (0x0006 = 0x7F). If optical tracking is flipped or inverted, click 'Calibrate & Fix Sensor Tracking Orientation' in the Safety section below."
+        // Sensor orientation register: 0x0006 = 0x7F.
         match lang {
-            Language::English => "- Orientation Guard: 180° PCB axis (0x0006 = 0x7F) is enforced on flash; use Repair Sensor Orientation below if cursor axes swap.",
-            Language::Vietnamese => "- Bảo vệ hướng cảm biến: Luôn khóa góc 180° PCB (0x0006 = 0x7F) khi nạp; dùng nút Sửa hướng cảm biến bên dưới nếu bị đảo trục.",
+            Language::English => "- Orientation Guard: 180° sensor alignment is enforced on flash; use Repair Sensor Orientation below if cursor axes swap.",
+            Language::Vietnamese => "- Bảo vệ hướng cảm biến: Luôn khóa góc 180° khi nạp; dùng nút Sửa hướng cảm biến bên dưới nếu bị đảo trục.",
         }
     }
 
@@ -523,5 +555,286 @@ impl Strings {
             Language::English => "Wide Studio (1120 x 740)",
             Language::Vietnamese => "Kích thước rộng (1120 x 740)",
         }
+    }
+
+    pub fn window_title(lang: Language) -> String {
+        match lang {
+            Language::English => format!(
+                "E-DRA EM624 Gaming Mouse Configurator v{}",
+                env!("CARGO_PKG_VERSION")
+            ),
+            Language::Vietnamese => format!(
+                "Trình Cấu Hình Chuột Gaming E-DRA EM624 v{}",
+                env!("CARGO_PKG_VERSION")
+            ),
+        }
+    }
+
+    pub fn replug_usb(lang: Language) -> &'static str {
+        tr(lang, "Replug USB", "Cắm lại USB")
+    }
+
+    pub fn led_mode_name(lang: Language, mode: u8) -> &'static str {
+        match (lang, mode) {
+            (Language::English, 0) => "CPI Breathing",
+            (Language::Vietnamese, 0) => "Nhấp nháy theo CPI",
+            (Language::English, 1) => "Multicolor Breathing",
+            (Language::Vietnamese, 1) => "Nhấp nháy đa sắc",
+            (Language::English, 2) => "Rainbow / Steady",
+            (Language::Vietnamese, 2) => "Cầu vồng / Tĩnh",
+            (Language::English, 3) => "Floe Light (Flow)",
+            (Language::Vietnamese, 3) => "Dải sáng trôi (Flow)",
+            (Language::English, 4) => "Waltz",
+            (Language::Vietnamese, 4) => "Vũ điệu Waltz",
+            (Language::English, 5) => "Four Seasons",
+            (Language::Vietnamese, 5) => "Bốn mùa (Four Seasons)",
+            (Language::English, _) => "LED OFF",
+            (Language::Vietnamese, _) => "Tắt LED",
+        }
+    }
+
+    pub fn led_mode_desc(lang: Language, mode: u8) -> &'static str {
+        match (lang, mode) {
+            (Language::English, 0) => "Pulses active DPI stage color",
+            (Language::Vietnamese, 0) => "Nhịp thở theo màu mức DPI hiện tại",
+            (Language::English, 1) => "Breathing automatic spectrum shift",
+            (Language::Vietnamese, 1) => "Nhịp thở tự động chuyển dải màu",
+            (Language::English, 2) => "Full-chassis static spectrum gradient",
+            (Language::Vietnamese, 2) => "Dải màu cầu vồng phủ toàn thân chuột",
+            (Language::English, 3) => "Streaming rainbow wave across strips",
+            (Language::Vietnamese, 3) => "Sóng cầu vồng chạy dọc các dải LED",
+            (Language::English, 4) => "Alternating complementary color dance",
+            (Language::Vietnamese, 4) => "Đổi màu luân phiên hai bên thân chuột",
+            (Language::English, 5) => "Emerald -> Gold -> Crimson -> Azure",
+            (Language::Vietnamese, 5) => "Lục bảo -> Vàng -> Đỏ thẫm -> Xanh biếc",
+            (Language::English, _) => "All chassis illumination disabled",
+            (Language::Vietnamese, _) => "Tắt toàn bộ đèn LED trên thân chuột",
+        }
+    }
+
+    pub fn mouse_button_name(lang: Language, btn: MouseButton) -> &'static str {
+        match (lang, btn) {
+            (Language::English, MouseButton::Left) => "Left",
+            (Language::Vietnamese, MouseButton::Left) => "Chuột Trái",
+            (Language::English, MouseButton::Right) => "Right",
+            (Language::Vietnamese, MouseButton::Right) => "Chuột Phải",
+            (Language::English, MouseButton::Middle) => "Middle",
+            (Language::Vietnamese, MouseButton::Middle) => "Chuột Giữa",
+            (Language::English, MouseButton::Forward) => "Forward",
+            (Language::Vietnamese, MouseButton::Forward) => "Tiến (Hông 1)",
+            (Language::English, MouseButton::Backward) => "Backward",
+            (Language::Vietnamese, MouseButton::Backward) => "Lùi (Hông 2)",
+        }
+    }
+
+    pub fn modifier_key_name(lang: Language, m: ModifierKey) -> String {
+        match m {
+            ModifierKey::Ctrl => "Ctrl".to_string(),
+            ModifierKey::Shift => "Shift".to_string(),
+            ModifierKey::Alt => "Alt".to_string(),
+            ModifierKey::Win => "Win".to_string(),
+            ModifierKey::Other(_) => tr(lang, "Modifier", "Phím bổ trợ").to_string(),
+        }
+    }
+
+    pub fn format_binding_desc(bytes: &[u8; 4], lang: Language) -> String {
+        let key_type = bytes[0];
+        let p1 = bytes[1];
+        let p2 = bytes[2];
+        let p3 = bytes[3];
+        match key_type {
+            0x01 => match (p1, p2) {
+                (0x01, _) => tr(lang, "Left Click", "Chuột Trái").to_string(),
+                (0x02, _) => tr(lang, "Right Click", "Chuột Phải").to_string(),
+                (0x04, _) => tr(lang, "Middle Click", "Chuột Giữa").to_string(),
+                (0x08, _) => tr(lang, "Backward (Side 2)", "Lùi (Hông 2)").to_string(),
+                (0x10, _) => tr(lang, "Forward (Side 1)", "Tiến (Hông 1)").to_string(),
+                (0x00, 0x01) => tr(lang, "Scroll Up", "Cuộn Lên").to_string(),
+                (0x00, 0xff) => tr(lang, "Scroll Down", "Cuộn Xuống").to_string(),
+                _ => tr(lang, "Mouse Button (Custom)", "Nút chuột (Tùy chỉnh)").to_string(),
+            },
+            0x02 => {
+                let mod_str = format_modifiers(p1);
+                let key_name = format_hid_key_name(p2);
+                let prefix = tr(lang, "Key:", "Phím:");
+                if key_name == "Unknown Key" {
+                    format!("{prefix} {mod_str}{}", tr(lang, "Custom", "Tùy chỉnh"))
+                } else {
+                    format!("{prefix} {mod_str}{key_name}")
+                }
+            }
+            0x03 => match (p1, p2) {
+                (0xb5, 0x00) | (0x00, 0xb5) => {
+                    tr(lang, "Media: Next Track", "Phương tiện: Bài tiếp").to_string()
+                }
+                (0xb6, 0x00) | (0x00, 0xb6) => {
+                    tr(lang, "Media: Prev Track", "Phương tiện: Bài trước").to_string()
+                }
+                (0xb7, 0x00) | (0x00, 0xb7) => {
+                    tr(lang, "Media: Stop", "Phương tiện: Dừng").to_string()
+                }
+                (0xcd, 0x00) | (0x00, 0xcd) => {
+                    tr(lang, "Media: Play/Pause", "Phương tiện: Phát/Tạm dừng").to_string()
+                }
+                (0xe2, 0x00) | (0x00, 0xe2) => {
+                    tr(lang, "Media: Mute", "Phương tiện: Tắt tiếng").to_string()
+                }
+                (0xe9, 0x00) | (0x00, 0xe9) => {
+                    tr(lang, "Media: Vol+", "Phương tiện: Tăng âm").to_string()
+                }
+                (0xea, 0x00) | (0x00, 0xea) => {
+                    tr(lang, "Media: Vol-", "Phương tiện: Giảm âm").to_string()
+                }
+                (0x83, 0x01) | (0x01, 0x83) => {
+                    tr(lang, "Media: Player", "Phương tiện: Trình phát").to_string()
+                }
+                (0x23, 0x02) | (0x02, 0x23) | (0x00, 0x81) => {
+                    tr(lang, "Browser: Home", "Trình duyệt: Trang chủ").to_string()
+                }
+                (0x27, 0x02) | (0x02, 0x27) | (0x00, 0x82) => {
+                    tr(lang, "Browser: Refresh", "Trình duyệt: Tải lại").to_string()
+                }
+                (0x24, 0x02) | (0x02, 0x24) | (0x00, 0x83) => {
+                    tr(lang, "Browser: Back", "Trình duyệt: Quay lại").to_string()
+                }
+                (0x25, 0x02) | (0x02, 0x25) | (0x00, 0x84) => {
+                    tr(lang, "Browser: Forward", "Trình duyệt: Tiến tới").to_string()
+                }
+                (0x8a, 0x01) | (0x01, 0x8a) | (0x00, 0x8a) => {
+                    tr(lang, "App: Mail", "Ứng dụng: Thư").to_string()
+                }
+                (0x92, 0x01) | (0x01, 0x92) | (0x00, 0x92) => {
+                    tr(lang, "App: Calculator", "Ứng dụng: Máy tính").to_string()
+                }
+                (0x94, 0x01) | (0x01, 0x94) | (0x00, 0x94) => {
+                    tr(lang, "App: My Computer", "Ứng dụng: Máy tính của tôi").to_string()
+                }
+                _ => tr(lang, "Media (Custom)", "Phương tiện (Tùy chỉnh)").to_string(),
+            },
+            0x04 => match p1 {
+                0x01 => tr(lang, "System: Power", "Hệ thống: Nguồn").to_string(),
+                0x02 => tr(lang, "System: Sleep", "Hệ thống: Ngủ").to_string(),
+                0x03 => tr(lang, "System: Wake", "Hệ thống: Đánh thức").to_string(),
+                _ => tr(lang, "System Action", "Tác vụ hệ thống").to_string(),
+            },
+            0x06 => {
+                if p1 == 0x01 && p2 == 0x02 {
+                    tr(lang, "Double Click (Left x2)", "Nhấn đúp (Trái x2)").to_string()
+                } else {
+                    tr(lang, "Fire Key (Rapid Burst)", "Phím Bắn Nhanh (Fire Key)").to_string()
+                }
+            }
+            0x07 => match p1 {
+                0x80 => tr(lang, "Office Mode Switch", "Chuyển Chế độ Văn phòng").to_string(),
+                0x81 => tr(lang, "Gaming Mode Switch", "Chuyển Chế độ Game").to_string(),
+                0x82 => tr(lang, "Third Mode Switch", "Chuyển Chế độ 3").to_string(),
+                0x00 => tr(lang, "Mode Cycle", "Xoay vòng Chế độ").to_string(),
+                _ => tr(lang, "Mode Switch", "Chuyển Chế độ").to_string(),
+            },
+            0x08 => tr(lang, "LED ON/OFF Toggle", "Bật/Tắt Đèn LED").to_string(),
+            0x09 => match p1 {
+                0x00 => tr(lang, "DPI Loop (Cycle All)", "Xoay vòng DPI").to_string(),
+                0x01 => "DPI +".to_string(),
+                0x02 => "DPI -".to_string(),
+                _ => tr(lang, "DPI Control", "Điều chỉnh DPI").to_string(),
+            },
+            0x0a | 0x0e => tr(lang, "LED Mode Switch", "Đổi chế độ LED").to_string(),
+            0x05 => format!("Macro #{}", p2.saturating_add(1)),
+            // Hardware macro record: [0x10, off_hi, off_lo, len].
+            0x10 => {
+                if p3 == 0 {
+                    tr(lang, "Macro (Onboard)", "Macro (Bộ nhớ chuột)").to_string()
+                } else {
+                    format!("Macro ({}B)", p3)
+                }
+            }
+            0x00 => tr(lang, "Disabled (None)", "Vô hiệu hóa (Trống)").to_string(),
+            _ => tr(lang, "Custom Action", "Tác vụ tùy chỉnh").to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_languages_return_non_empty_core_strings() {
+        for lang in Language::ALL {
+            let checks = [
+                Strings::app_subtitle(lang),
+                Strings::tab_game(lang),
+                Strings::tab_office(lang),
+                Strings::tab_advanced(lang),
+                Strings::tab_led(lang),
+                Strings::tab_macro(lang),
+                Strings::tab_settings(lang),
+                Strings::connected(lang),
+                Strings::disconnected(lang),
+                Strings::check_connection(lang),
+                Strings::btn_read(lang),
+                Strings::btn_flash(lang),
+                Strings::btn_flash_and_replug(lang),
+                Strings::active_apply_btn_name(lang, true),
+                Strings::active_apply_btn_name(lang, false),
+                Strings::btn_load(lang),
+                Strings::btn_save(lang),
+                Strings::replug_usb(lang),
+                Strings::settings_title(lang),
+                Strings::active_dev_warning_title(lang),
+                Strings::active_dev_warning_body(lang),
+            ];
+            for s in checks {
+                assert!(!s.trim().is_empty());
+                assert!(!s.contains("0x"));
+                assert!(!s.contains("EEPROM"));
+            }
+            for mode in 0..=6 {
+                assert!(!Strings::led_mode_name(lang, mode).is_empty());
+                assert!(!Strings::led_mode_desc(lang, mode).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn english_and_vietnamese_translations_differ_for_ui_labels() {
+        assert_ne!(
+            tr(Language::English, "Disabled", "Vô hiệu hóa"),
+            tr(Language::Vietnamese, "Disabled", "Vô hiệu hóa")
+        );
+        let samples = [
+            [0x01, 0x01, 0x00, 0x00],
+            [0x02, 0x01, 0x04, 0x00],
+            [0x03, 0x00, 0xe9, 0x00],
+            [0x07, 0x80, 0x00, 0x00],
+            [0x08, 0x00, 0x00, 0x00],
+            [0x09, 0x00, 0x00, 0x00],
+            [0x0e, 0x00, 0x00, 0x00],
+            [0x10, 0x01, 0xf0, 0x00],
+            [0x00, 0x00, 0x00, 0x00],
+        ];
+        for bytes in samples {
+            let en = Strings::format_binding_desc(&bytes, Language::English);
+            let vi = Strings::format_binding_desc(&bytes, Language::Vietnamese);
+            assert!(!en.is_empty() && !en.contains("0x"));
+            assert!(!vi.is_empty() && !vi.contains("0x"));
+            assert_ne!(en, vi);
+        }
+        assert_eq!(
+            Strings::format_binding_desc(&[0x01, 0x08, 0x00, 0x00], Language::English),
+            "Backward (Side 2)"
+        );
+        assert_eq!(
+            Strings::format_binding_desc(&[0x01, 0x08, 0x00, 0x00], Language::Vietnamese),
+            "Lùi (Hông 2)"
+        );
+        assert_eq!(
+            Strings::format_binding_desc(&[0x01, 0x10, 0x00, 0x00], Language::English),
+            "Forward (Side 1)"
+        );
+        assert_eq!(
+            Strings::format_binding_desc(&[0x01, 0x10, 0x00, 0x00], Language::Vietnamese),
+            "Tiến (Hông 1)"
+        );
     }
 }

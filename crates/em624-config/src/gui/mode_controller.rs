@@ -1,6 +1,6 @@
 use super::config::{icon_label_sized, Icon, Tab, ThemeMode};
 use super::Em624App;
-use crate::i18n::Strings;
+use crate::i18n::{tr, Strings};
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
 impl Em624App {
@@ -36,27 +36,36 @@ impl Em624App {
         }
     }
 
-    /// Renders the in-panel hardware load state button (`LOADED` when active, `CLICK TO LOAD` when inactive).
-    pub fn render_mode_load_button(&mut self, ui: &mut egui::Ui, target_mode_is_gaming: bool) {
+    /// Renders the hardware load state button (`LOADED` when active, `CLICK TO LOAD` when inactive) at exact `size`.
+    pub fn render_mode_load_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        target_mode_is_gaming: bool,
+        size: Vec2,
+    ) {
+        let lang = self.config.language;
         let pal = self.palette();
         let is_hw_active = self.is_hardware_gaming_mode() == target_mode_is_gaming;
         let busy = self.is_io_busy();
 
         if is_hw_active {
             let btn = egui::Button::new(
-                RichText::new("LOADED")
+                RichText::new(tr(lang, "LOADED", "ĐANG DÙNG"))
                     .strong()
-                    .size(11.0)
                     .color(pal.text_secondary),
             )
             .fill(pal.panel_bg)
             .stroke(Stroke::new(1.0_f32, pal.card_border))
-            .corner_radius(6.0)
-            .min_size(Vec2::new(108.0, 26.0));
+            .corner_radius(6.0);
 
-            ui.add_enabled(false, btn).on_disabled_hover_text(
-                "This mode is currently loaded on mouse hardware (Register 0x00A4)",
-            );
+            // Active hardware mode register: 0x00A4 (0x00=Office, 0x01=Gaming).
+            ui.add_enabled_ui(false, |ui| {
+                ui.add_sized(size, btn).on_disabled_hover_text(tr(
+                    lang,
+                    "This mode is currently loaded on mouse hardware",
+                    "Chế độ này đang được kích hoạt trên chuột",
+                ));
+            });
         } else {
             let text_col = if self.config.theme == ThemeMode::LightWhite {
                 Color32::WHITE
@@ -64,21 +73,29 @@ impl Em624App {
                 Color32::BLACK
             };
             let btn = egui::Button::new(
-                RichText::new("CLICK TO LOAD")
+                RichText::new(tr(lang, "CLICK TO LOAD", "NHẤN ĐỂ KÍCH HOẠT"))
                     .strong()
-                    .size(11.0)
                     .color(text_col),
             )
             .fill(pal.accent)
             .stroke(Stroke::new(1.5_f32, pal.accent_hover))
-            .corner_radius(6.0)
-            .min_size(Vec2::new(118.0, 26.0));
+            .corner_radius(6.0);
 
-            if ui
-                .add_enabled(!busy, btn)
-                .on_hover_text("Click to load this mode onto mouse hardware via live 0x00A4 reload")
-                .clicked()
-            {
+            let mut clicked = false;
+            ui.add_enabled_ui(!busy, |ui| {
+                if ui
+                    .add_sized(size, btn)
+                    .on_hover_text(tr(
+                        lang,
+                        "Click to load this mode onto mouse hardware",
+                        "Nhấn để kích hoạt chế độ này lên chuột",
+                    ))
+                    .clicked()
+                {
+                    clicked = true;
+                }
+            });
+            if clicked {
                 self.switch_mode_and_forward(target_mode_is_gaming);
             }
         }

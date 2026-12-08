@@ -3,7 +3,7 @@ use super::config::{
 };
 use super::Em624App;
 use crate::font_service::FontCheckState;
-use crate::i18n::{Language, Strings};
+use crate::i18n::{tr, Language, Strings};
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, Vec2};
 use std::fs;
 use std::path::PathBuf;
@@ -123,8 +123,8 @@ impl Em624App {
         let theme = self.config.theme;
 
         let avail_w = ui.available_width();
-        let content_w = (avail_w - 64.0).clamp(320.0, MAX_CONTENT_WIDTH);
-        let side_margin = ((avail_w - content_w) * 0.5).max(16.0);
+        let content_w = (avail_w - 28.0).clamp(300.0, MAX_CONTENT_WIDTH);
+        let side_margin = ((avail_w - content_w) * 0.5).max(8.0);
 
         ui.add_space(12.0);
         ui.horizontal(|ui| {
@@ -295,6 +295,10 @@ impl Em624App {
                     {
                         self.config.language = Language::English;
                         self.config.save();
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+                            Strings::window_title(Language::English),
+                        ));
+                        self.status_message = "Language switched to English.".to_string();
                         self.log_debug("[UI_SETTINGS] language=English");
                     }
                     if pill_button(
@@ -309,6 +313,10 @@ impl Em624App {
                     {
                         self.config.language = Language::Vietnamese;
                         self.config.save();
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(
+                            Strings::window_title(Language::Vietnamese),
+                        ));
+                        self.status_message = "Đã chuyển ngôn ngữ sang Tiếng Việt.".to_string();
                         self.log_debug("[UI_SETTINGS] language=Vietnamese");
                     }
                 });
@@ -324,39 +332,94 @@ impl Em624App {
                     ui.horizontal(|ui| {
                         ui.add_space(pad);
                         ui.spacing_mut().item_spacing.x = PILL_GAP;
-                        self.render_theme_pills(ui, pal, theme, Vec2::new(theme_w, 32.0));
+                        self.render_theme_pills(ui, pal, theme, lang, Vec2::new(theme_w, 32.0));
                     });
                 } else {
                     ui.vertical_centered(|ui| {
-                        self.render_theme_pills(ui, pal, theme, Vec2::new(inner_w * 0.75, 30.0));
+                        self.render_theme_pills(
+                            ui,
+                            pal,
+                            theme,
+                            lang,
+                            Vec2::new(inner_w * 0.75, 30.0),
+                        );
                     });
                 }
 
                 ui.add_space(14.0);
 
-                // UI Scale (5 equal centered pills)
+                // UI Scale (Auto + 80%..200% in 2 clean centered rows of 4 pills)
                 section_subheading(ui, pal, Strings::scale_section_title(lang));
-                let scales = [
-                    (1.00_f32, "100%"),
-                    (1.25_f32, "125%"),
-                    (1.50_f32, "150%"),
-                    (1.75_f32, "175%"),
-                    (2.00_f32, "200%"),
-                ];
-                let scale_w = ((inner_w - PILL_GAP * 4.0) / 5.0).clamp(64.0, 108.0);
-                let scale_row_w = scale_w * 5.0 + PILL_GAP * 4.0;
+                let auto_zoom_pct = (super::compute_auto_zoom(ui.ctx()) * 100.0).round() as u32;
+                let auto_label = match lang {
+                    Language::English => format!("Auto ({auto_zoom_pct}%)"),
+                    Language::Vietnamese => format!("Tự động ({auto_zoom_pct}%)"),
+                };
+                let scale_w = ((inner_w - PILL_GAP * 3.0) / 4.0).clamp(72.0, 125.0);
+                let scale_row_w = scale_w * 4.0 + PILL_GAP * 3.0;
                 let scale_pad = ((inner_w - scale_row_w) * 0.5).max(0.0);
+
                 ui.horizontal(|ui| {
                     ui.add_space(scale_pad);
                     ui.spacing_mut().item_spacing.x = PILL_GAP;
-                    for (val, label) in scales {
-                        let active = (self.config.ui_scale - val).abs() < 0.01;
+                    if pill_button(
+                        ui,
+                        pal,
+                        theme,
+                        self.config.auto_scale,
+                        &auto_label,
+                        Vec2::new(scale_w, 28.0),
+                    )
+                    .on_hover_text(tr(
+                        lang,
+                        "Automatically chooses zoom factor from monitor dimensions so panels fit without scrolling.",
+                        "Tự động chọn độ thu phóng theo độ phân giải màn hình để vừa khung hiển thị.",
+                    ))
+                    .clicked()
+                    {
+                        self.config.auto_scale = true;
+                        self.config.save();
+                        self.log_debug(&format!(
+                            "[UI_SETTINGS] auto_scale=true ({auto_zoom_pct}%)"
+                        ));
+                    }
+                    for (val, label) in [(0.80_f32, "80%"), (0.90_f32, "90%"), (1.00_f32, "100%")]
+                    {
+                        let active =
+                            !self.config.auto_scale && (self.config.ui_scale - val).abs() < 0.01;
                         if pill_button(ui, pal, theme, active, label, Vec2::new(scale_w, 28.0))
                             .clicked()
                         {
+                            self.config.auto_scale = false;
                             self.config.ui_scale = val;
                             self.config.save();
-                            self.log_debug(&format!("[UI_SETTINGS] ui_scale={val}"));
+                            self.log_debug(&format!(
+                                "[UI_SETTINGS] ui_scale={val} auto_scale=false"
+                            ));
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(scale_pad);
+                    ui.spacing_mut().item_spacing.x = PILL_GAP;
+                    for (val, label) in [
+                        (1.25_f32, "125%"),
+                        (1.50_f32, "150%"),
+                        (1.75_f32, "175%"),
+                        (2.00_f32, "200%"),
+                    ] {
+                        let active =
+                            !self.config.auto_scale && (self.config.ui_scale - val).abs() < 0.01;
+                        if pill_button(ui, pal, theme, active, label, Vec2::new(scale_w, 28.0))
+                            .clicked()
+                        {
+                            self.config.auto_scale = false;
+                            self.config.ui_scale = val;
+                            self.config.save();
+                            self.log_debug(&format!(
+                                "[UI_SETTINGS] ui_scale={val} auto_scale=false"
+                            ));
                         }
                     }
                 });
@@ -370,9 +433,11 @@ impl Em624App {
                         let mut free_res = self.config.free_window_resize;
                         if ui
                         .checkbox(&mut free_res, Strings::window_resize_toggle(lang))
-                        .on_hover_text(
+                        .on_hover_text(tr(
+                            lang,
                             "Unlocks minimum window size clamping so the window can scale freely.",
-                        )
+                            "Mở khóa giới hạn kích thước tối thiểu để thu phóng cửa sổ tự do.",
+                        ))
                         .changed()
                     {
                         self.toggle_free_window_resize(ui.ctx(), free_res);
@@ -410,12 +475,22 @@ impl Em624App {
         ui: &mut egui::Ui,
         pal: &ThemePalette,
         theme: ThemeMode,
+        lang: Language,
         size: Vec2,
     ) {
         let choices = [
-            (ThemeMode::PitchBlackOled, "Pitch Black (OLED)"),
-            (ThemeMode::Windows11Dark, "Windows 11 Dark"),
-            (ThemeMode::LightWhite, "High-Contrast White"),
+            (
+                ThemeMode::PitchBlackOled,
+                tr(lang, "Pitch Black (OLED)", "Đen Tuyền (OLED)"),
+            ),
+            (
+                ThemeMode::Windows11Dark,
+                tr(lang, "Windows 11 Dark", "Tối Windows 11"),
+            ),
+            (
+                ThemeMode::LightWhite,
+                tr(lang, "High-Contrast White", "Trắng Tương Phản Cao"),
+            ),
         ];
         for (mode, label) in choices {
             if pill_button(ui, pal, theme, self.config.theme == mode, label, size).clicked() {
@@ -462,139 +537,230 @@ impl Em624App {
             content_w,
             Icon::Search,
             Strings::font_section_title(lang),
-            "Switch UI typography in one click from curated presets or any Google/Fontshare font name:",
+            tr(
+                lang,
+                "Switch UI typography in one click from curated presets or any Google/Fontshare font name:",
+                "Đổi phông chữ giao diện bằng một lần bấm từ mẫu có sẵn hoặc tên phông Google/Fontshare:",
+            ),
             |ui, inner_w| {
+                let default_active_lbl = tr(lang, "Dosis-Bold (Default)", "Dosis-Bold (Mặc định)");
                 let active_font = self
                     .config
                     .custom_font_name
                     .as_deref()
-                    .unwrap_or("Dosis-Bold (Default)");
-                ui.vertical_centered(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(Strings::current_font_label(lang)).strong());
-                        ui.label(RichText::new(active_font).strong().color(pal.accent));
-                    });
+                    .unwrap_or(default_active_lbl);
+                let active_box_w = (inner_w * 0.72).clamp(240.0, 420.0);
+                let active_box_pad = ((inner_w - active_box_w) * 0.5).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(active_box_pad);
+                    egui::Frame::NONE
+                        .fill(pal.panel_bg)
+                        .stroke(Stroke::new(1.0, pal.card_border))
+                        .corner_radius(16.0)
+                        .inner_margin(Margin::symmetric(14, 6))
+                        .show(ui, |ui| {
+                            ui.set_min_width((active_box_w - 28.0).max(200.0));
+                            ui.set_max_width((active_box_w - 28.0).max(200.0));
+                            ui.vertical_centered(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new(Strings::current_font_label(lang)).strong(),
+                                    );
+                                    ui.label(
+                                        RichText::new(active_font).strong().color(pal.accent),
+                                    );
+                                });
+                            });
+                        });
                 });
 
-                ui.add_space(10.0);
-                ui.vertical_centered(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        let is_default = self.config.custom_font_name.is_none();
+                ui.add_space(14.0);
+                section_subheading(
+                    ui,
+                    pal,
+                    tr(lang, "Curated Font Presets", "Phông chữ đề xuất"),
+                );
+
+                // Symmetric 4 + 3 equal-width preset pills aligned to Display Scale grid geometry.
+                let preset_w = ((inner_w - PILL_GAP * 3.0) / 4.0).clamp(80.0, 148.0);
+                let row1_pad = ((inner_w - (preset_w * 4.0 + PILL_GAP * 3.0)) * 0.5).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(row1_pad);
+                    ui.spacing_mut().item_spacing.x = PILL_GAP;
+                    let is_default = self.config.custom_font_name.is_none();
+                    if pill_button(
+                        ui,
+                        pal,
+                        theme,
+                        is_default,
+                        tr(lang, "Dosis (Default)", "Dosis (Mặc định)"),
+                        Vec2::new(preset_w, 28.0),
+                    )
+                    .clicked()
+                    {
+                        self.reset_to_default_font(ui.ctx());
+                    }
+                    for &preset in &QUICK_FONTS[..3] {
+                        let is_active = self
+                            .config
+                            .custom_font_name
+                            .as_deref()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(preset));
                         if pill_button(
                             ui,
                             pal,
                             theme,
-                            is_default,
-                            "Dosis (Default)",
-                            Vec2::new(112.0, 26.0),
+                            is_active,
+                            preset,
+                            Vec2::new(preset_w, 28.0),
                         )
                         .clicked()
                         {
-                            self.reset_to_default_font(ui.ctx());
+                            self.font_input_name = preset.to_string();
+                            self.start_font_verification();
                         }
-                        for &preset in QUICK_FONTS {
-                            let is_active = self
-                                .config
-                                .custom_font_name
-                                .as_deref()
-                                .is_some_and(|n| n.eq_ignore_ascii_case(preset));
-                            if pill_button(
-                                ui,
-                                pal,
-                                theme,
-                                is_active,
-                                preset,
-                                Vec2::new(108.0, 26.0),
-                            )
-                            .clicked()
-                            {
-                                self.font_input_name = preset.to_string();
-                                self.start_font_verification();
-                            }
-                        }
-                    });
+                    }
                 });
 
-                ui.add_space(10.0);
-                let is_checking = matches!(self.font_check_state, FontCheckState::Checking(_));
-                let can_fetch = !is_checking && !self.font_input_name.trim().is_empty();
-                let btn_w = 104.0_f32;
-                let input_w = (inner_w - btn_w * 2.0 - 96.0).clamp(140.0, 240.0);
-                let row_pad = ((inner_w - (input_w + btn_w * 2.0 + 72.0)) * 0.5).max(0.0);
-
+                ui.add_space(6.0);
+                let row2_pad = ((inner_w - (preset_w * 3.0 + PILL_GAP * 2.0)) * 0.5).max(0.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(row_pad);
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(Strings::font_input_label(lang));
+                    ui.add_space(row2_pad);
+                    ui.spacing_mut().item_spacing.x = PILL_GAP;
+                    for &preset in &QUICK_FONTS[3..] {
+                        let is_active = self
+                            .config
+                            .custom_font_name
+                            .as_deref()
+                            .is_some_and(|n| n.eq_ignore_ascii_case(preset));
+                        if pill_button(
+                            ui,
+                            pal,
+                            theme,
+                            is_active,
+                            preset,
+                            Vec2::new(preset_w, 28.0),
+                        )
+                        .clicked()
+                        {
+                            self.font_input_name = preset.to_string();
+                            self.start_font_verification();
+                        }
+                    }
+                });
+
+                ui.add_space(14.0);
+                inset_panel(ui, pal, inner_w, |ui| {
+                    let box_inner_w = (inner_w - 24.0).max(200.0);
+                    section_subheading(
+                        ui,
+                        pal,
+                        Strings::font_input_label(lang).trim_end_matches(':'),
+                    );
+
+                    let is_checking =
+                        matches!(self.font_check_state, FontCheckState::Checking(_));
+                    let can_fetch = !is_checking && !self.font_input_name.trim().is_empty();
+
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.font_input_name)
-                            .desired_width(input_w)
-                            .hint_text("Custom font name..."),
+                            .desired_width(box_inner_w)
+                            .hint_text(tr(lang, "Custom font name...", "Nhập tên phông chữ...")),
                     );
                     if resp.changed() {
                         self.font_check_state = FontCheckState::Idle;
                     }
 
-                    let apply_btn = egui::Button::new(icon_label_colored(
-                        Icon::Check,
-                        Strings::apply_font_btn(lang),
-                        contrast_on_accent(theme),
-                    ))
-                    .fill(pal.accent);
-                    if ui
-                        .add_enabled(can_fetch, apply_btn.min_size(Vec2::new(btn_w, 28.0)))
-                        .clicked()
-                    {
-                        self.start_font_verification();
-                    }
+                    ui.add_space(8.0);
+                    let action_w = ((box_inner_w - PILL_GAP) * 0.5).max(110.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = PILL_GAP;
+                        let apply_btn = egui::Button::new(icon_label_colored(
+                            Icon::Check,
+                            Strings::apply_font_btn(lang),
+                            contrast_on_accent(theme),
+                        ))
+                        .fill(pal.accent)
+                        .corner_radius(6.0);
+                        if ui
+                            .add_enabled(can_fetch, apply_btn.min_size(Vec2::new(action_w, 30.0)))
+                            .clicked()
+                        {
+                            self.start_font_verification();
+                        }
 
-                    if ui
-                        .add_sized(
-                            Vec2::new(btn_w, 28.0),
-                            egui::Button::new(Strings::reset_font_btn(lang)),
-                        )
-                        .clicked()
-                    {
-                        self.reset_to_default_font(ui.ctx());
-                    }
-                });
+                        if ui
+                            .add_sized(
+                                Vec2::new(action_w, 30.0),
+                                egui::Button::new(Strings::reset_font_btn(lang))
+                                    .stroke(Stroke::new(1.0, pal.card_border))
+                                    .corner_radius(6.0),
+                            )
+                            .clicked()
+                        {
+                            self.reset_to_default_font(ui.ctx());
+                        }
+                    });
 
-                ui.add_space(8.0);
-                ui.vertical_centered(|ui| match &self.font_check_state {
-                    FontCheckState::Idle => {}
-                    FontCheckState::Checking(name) => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(
-                                RichText::new(format!("Fetching & applying '{name}'..."))
-                                    .color(Color32::from_rgb(255, 200, 80)),
-                            );
+                    if !matches!(self.font_check_state, FontCheckState::Idle) {
+                        ui.add_space(8.0);
+                        ui.vertical_centered(|ui| match &self.font_check_state {
+                            FontCheckState::Idle => {}
+                            FontCheckState::Checking(name) => {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new(match lang {
+                                            Language::English => {
+                                                format!("Fetching & applying '{name}'...")
+                                            }
+                                            Language::Vietnamese => {
+                                                format!("Đang tải và áp dụng '{name}'...")
+                                            }
+                                        })
+                                        .color(Color32::from_rgb(255, 200, 80)),
+                                    );
+                                });
+                            }
+                            FontCheckState::Available(verified) => {
+                                ui.label(
+                                    RichText::new(match lang {
+                                        Language::English => format!(
+                                            "[OK] Active: {} ({})",
+                                            verified.display_name, verified.source_name
+                                        ),
+                                        Language::Vietnamese => format!(
+                                            "[OK] Đang dùng: {} ({})",
+                                            verified.display_name, verified.source_name
+                                        ),
+                                    })
+                                    .strong()
+                                    .color(Color32::from_rgb(46, 213, 115)),
+                                );
+                            }
+                            FontCheckState::NotFound(msg) => {
+                                ui.label(
+                                    RichText::new(match lang {
+                                        Language::English => format!("[!] Unavailable: {msg}"),
+                                        Language::Vietnamese => {
+                                            format!("[!] Không khả dụng: {msg}")
+                                        }
+                                    })
+                                    .strong()
+                                    .color(Color32::from_rgb(255, 71, 87)),
+                                );
+                            }
+                            FontCheckState::Error(err) => {
+                                ui.label(
+                                    RichText::new(match lang {
+                                        Language::English => format!("[!] Error: {err}"),
+                                        Language::Vietnamese => format!("[!] Lỗi: {err}"),
+                                    })
+                                    .strong()
+                                    .color(Color32::from_rgb(255, 71, 87)),
+                                );
+                            }
                         });
-                    }
-                    FontCheckState::Available(verified) => {
-                        ui.label(
-                            RichText::new(format!(
-                                "[OK] Active: {} ({})",
-                                verified.display_name, verified.source_name
-                            ))
-                            .strong()
-                            .color(Color32::from_rgb(46, 213, 115)),
-                        );
-                    }
-                    FontCheckState::NotFound(msg) => {
-                        ui.label(
-                            RichText::new(format!("[!] Unavailable: {msg}"))
-                                .strong()
-                                .color(Color32::from_rgb(255, 71, 87)),
-                        );
-                    }
-                    FontCheckState::Error(err) => {
-                        ui.label(
-                            RichText::new(format!("[!] Error: {err}"))
-                                .strong()
-                                .color(Color32::from_rgb(255, 71, 87)),
-                        );
                     }
                 });
             },
@@ -622,33 +788,40 @@ impl Em624App {
                 let current_master = self.config.get_master_data_dir();
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "Active Master Folder: {}",
-                            current_master.display()
-                        ))
+                        RichText::new(match lang {
+                            Language::English => {
+                                format!("Active Master Folder: {}", current_master.display())
+                            }
+                            Language::Vietnamese => {
+                                format!("Thư mục chính hiện tại: {}", current_master.display())
+                            }
+                        })
                         .strong()
                         .color(pal.accent),
                     );
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label("Root Path:");
+                        ui.label(tr(lang, "Root Path:", "Đường dẫn gốc:"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.custom_dir_input)
                                 .desired_width((inner_w - 280.0).clamp(160.0, 300.0)),
                         );
-                        if ui.button("Browse...").clicked() {
+                        if ui
+                            .button(tr(lang, "Browse...", "Chọn thư mục..."))
+                            .clicked()
+                        {
                             if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                                 self.custom_dir_input = folder.to_string_lossy().to_string();
                                 let clone = self.custom_dir_input.clone();
                                 self.change_custom_data_dir(&clone);
                             }
                         }
-                        if ui.button("Apply").clicked() {
+                        if ui.button(tr(lang, "Apply", "Áp dụng")).clicked() {
                             let clone = self.custom_dir_input.clone();
                             self.change_custom_data_dir(&clone);
                         }
-                        if ui.button("Reset Default").clicked() {
+                        if ui.button(tr(lang, "Reset Default", "Mặc định")).clicked() {
                             self.change_custom_data_dir("");
                         }
                     });
@@ -664,7 +837,15 @@ impl Em624App {
                 });
 
                 ui.add_space(12.0);
-                section_subheading(ui, pal, "Quick Access Folders & Export");
+                section_subheading(
+                    ui,
+                    pal,
+                    tr(
+                        lang,
+                        "Quick Access Folders & Export",
+                        "Mở nhanh Thư mục & Xuất hồ sơ",
+                    ),
+                );
 
                 let btn_w = ((inner_w - PILL_GAP) * 0.5).clamp(150.0, 260.0);
                 let pad = ((inner_w - (btn_w * 2.0 + PILL_GAP)) * 0.5).max(0.0);
@@ -675,7 +856,10 @@ impl Em624App {
                     if ui
                         .add_sized(
                             Vec2::new(btn_w, 30.0),
-                            egui::Button::new(icon_label(Icon::FolderOpen, "Open App Folder")),
+                            egui::Button::new(icon_label(
+                                Icon::FolderOpen,
+                                tr(lang, "Open App Folder", "Mở Thư mục Ứng dụng"),
+                            )),
                         )
                         .clicked()
                     {
@@ -688,7 +872,10 @@ impl Em624App {
                     if ui
                         .add_sized(
                             Vec2::new(btn_w, 30.0),
-                            egui::Button::new(icon_label(Icon::FolderOpen, "Open Data Folder")),
+                            egui::Button::new(icon_label(
+                                Icon::FolderOpen,
+                                tr(lang, "Open Data Folder", "Mở Thư mục Dữ liệu"),
+                            )),
                         )
                         .clicked()
                     {
@@ -705,7 +892,10 @@ impl Em624App {
                     if ui
                         .add_sized(
                             Vec2::new(btn_w, 30.0),
-                            egui::Button::new(icon_label(Icon::FolderOpen, "Open Cache Folder")),
+                            egui::Button::new(icon_label(
+                                Icon::FolderOpen,
+                                tr(lang, "Open Cache Folder", "Mở Thư mục Bộ nhớ đệm"),
+                            )),
                         )
                         .clicked()
                     {
@@ -725,7 +915,14 @@ impl Em624App {
                         .clicked()
                     {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Stock Compatible Profile (*.bin)", &["bin"])
+                            .add_filter(
+                                tr(
+                                    lang,
+                                    "Stock Compatible Profile (*.bin)",
+                                    "Hồ sơ tương thích phần mềm gốc (*.bin)",
+                                ),
+                                &["bin"],
+                            )
                             .set_file_name("em624_profile.bin")
                             .save_file()
                         {
@@ -735,8 +932,14 @@ impl Em624App {
                                     "[EXPORT_BIN] Exported 2048B profile to {}",
                                     path.display()
                                 ));
-                                self.status_message =
-                                    format!("Exported .bin profile to: {}", path.display());
+                                self.status_message = match lang {
+                                    Language::English => {
+                                        format!("Exported .bin profile to: {}", path.display())
+                                    }
+                                    Language::Vietnamese => {
+                                        format!("Đã xuất tệp hồ sơ .bin tới: {}", path.display())
+                                    }
+                                };
                             }
                         }
                     }
@@ -765,13 +968,16 @@ impl Em624App {
                     let mut allow_s6 = self.config.allow_stage_6;
                     if ui
                         .checkbox(&mut allow_s6, Strings::allow_s6_label(lang))
-                        .on_hover_text(
+                        .on_hover_text(tr(
+                            lang,
                             "Stock firmware Stage 6 bit can suspend physical clicks until USB replug.",
-                        )
+                            "Mức DPI thứ 6 có thể làm đơ nút trên một số bản firmware cho tới khi cắm lại USB.",
+                        ))
                         .changed()
                     {
                         self.config.allow_stage_6 = allow_s6;
                         self.config.save();
+                        self.log_debug(&format!("[CONFIG] allow_stage_6={allow_s6}"));
                         if !allow_s6 {
                             let (num, cur) = self.profile.get_active_dpi_config();
                             if num > 5 {
@@ -784,17 +990,41 @@ impl Em624App {
                     }
 
                     ui.add_space(4.0);
+                    let mut hybrid = self.config.hybrid_flash_replug;
+                    let hybrid_label = tr(
+                        lang,
+                        "Hybrid 'Flash & Soft-Replug' button (auto-replug after flashing)",
+                        "Nút gộp 'Nạp & Cắm lại mềm' (tự động cắm lại sau khi nạp)",
+                    );
+                    if ui
+                        .checkbox(&mut hybrid, hybrid_label)
+                        .on_hover_text(tr(
+                            lang,
+                            "When enabled (default), combines Flash and Soft-Replug into one button. Disable to show separate 'Flash to Mouse' and 'Replug USB' buttons.",
+                            "Khi bật (mặc định), gộp Nạp và Cắm lại mềm thành một nút duy nhất. Tắt để hiển thị riêng hai nút 'Nạp vào chuột' và 'Cắm lại USB'.",
+                        ))
+                        .changed()
+                    {
+                        self.config.hybrid_flash_replug = hybrid;
+                        self.config.save();
+                        self.log_debug(&format!("[CONFIG] hybrid_flash_replug={hybrid}"));
+                    }
+
+                    ui.add_space(4.0);
                     let mut show_mode = self.config.show_mode_switcher;
                     let mode_label = if lang == Language::Vietnamese {
                         "Hiển thị nút chuyển chế độ ở thanh dưới (Gaming / Office)"
                     } else {
                         "Show Mode Switcher in Bottom Bar (Gaming / Office)"
                     };
+                    // Live mode toggle writes 0x01 (Gaming) / 0x00 (Office) via register 0x00A4 reload.
                     if ui
                         .checkbox(&mut show_mode, mode_label)
-                        .on_hover_text(
-                            "Enables live mode toggle (0x01 Gaming / 0x00 Office via 0x00A4 reload).",
-                        )
+                        .on_hover_text(tr(
+                            lang,
+                            "Enables live Gaming / Office mode toggle in the bottom bar.",
+                            "Hiển thị nút chuyển nhanh Chế độ Game / Văn phòng ở thanh thao tác dưới.",
+                        ))
                         .changed()
                     {
                         self.config.show_mode_switcher = show_mode;
@@ -811,9 +1041,11 @@ impl Em624App {
                     };
                     if ui
                         .checkbox(&mut auto_led, auto_led_label)
-                        .on_hover_text(
+                        .on_hover_text(tr(
+                            lang,
                             "When unchecked (default), LED changes only update local profile & simulator until you click 'Flash to Mouse' or Force Resync below.",
-                        )
+                            "Khi tắt (mặc định), chỉnh LED chỉ cập nhật mô phỏng tới khi bấm 'Nạp vào chuột' hoặc Đồng bộ lại bên dưới.",
+                        ))
                         .changed()
                     {
                         self.config.auto_sync_led = auto_led;
@@ -822,17 +1054,40 @@ impl Em624App {
                     }
 
                     ui.add_space(4.0);
+                    let mut show_budget = self.config.show_macro_budget;
+                    let budget_label = tr(
+                        lang,
+                        "Show Macro Memory Budget bar in Macro Manager (default OFF)",
+                        "Hiển thị thanh dung lượng bộ nhớ Macro trong Quản lý Macro (mặc định TẮT)",
+                    );
+                    if ui
+                        .checkbox(&mut show_budget, budget_label)
+                        .on_hover_text(tr(
+                            lang,
+                            "When unchecked (default), macro memory budget is only recorded in debug logs whenever a macro is modified.",
+                            "Khi tắt (mặc định), dung lượng bộ nhớ macro chỉ được ghi vào nhật ký gỡ lỗi mỗi khi chỉnh sửa macro.",
+                        ))
+                        .changed()
+                    {
+                        self.config.show_macro_budget = show_budget;
+                        self.config.save();
+                        self.log_debug(&format!("[CONFIG] show_macro_budget={show_budget}"));
+                    }
+
+                    ui.add_space(4.0);
                     let mut verbose_dbg = self.config.debug_mode;
                     let verbose_label = if lang == Language::Vietnamese {
-                        "Ghi nhật ký gỡ lỗi chi tiết (lưu mọi thao tác UI, thanh ghi & gói USB HID)"
+                        "Ghi nhật ký gỡ lỗi chi tiết (lưu mọi thao tác UI & gói USB)"
                     } else {
-                        "Verbose Debug Logging (record all UI actions, registers & USB HID packets)"
+                        "Verbose Debug Logging (record all UI actions & hardware traces)"
                     };
                     if ui
                         .checkbox(&mut verbose_dbg, verbose_label)
-                        .on_hover_text(
-                            "Writes detailed per-packet HID hex and register traces to em624/.logs/debug.log.",
-                        )
+                        .on_hover_text(tr(
+                            lang,
+                            "Writes detailed diagnostic traces to em624/.logs/debug.log.",
+                            "Ghi nhật ký chẩn đoán chi tiết vào tệp em624/.logs/debug.log.",
+                        ))
                         .changed()
                     {
                         self.config.debug_mode = verbose_dbg;
@@ -864,9 +1119,12 @@ impl Em624App {
                             ))
                             .stroke(Stroke::new(1.0, pal.card_border)),
                         )
-                        .on_hover_text(
-                            "Restores SPCP6662 sensor orientation register (0x0006 = 0x7F) and flashes.",
-                        )
+                        // Restores SPCP6662 sensor orientation register (0x0006 = 0x7F) and flashes.
+                        .on_hover_text(tr(
+                            lang,
+                            "Restores standard 180° sensor orientation and flashes to mouse.",
+                            "Khôi phục hướng cảm biến chuẩn 180° và gửi xuống chuột.",
+                        ))
                         .clicked()
                     {
                         self.repair_sensor_orientation_now();
@@ -891,10 +1149,11 @@ impl Em624App {
                 ui.add_space(8.0);
                 let resync_w = (btn_w * 2.0 + PILL_GAP).min(inner_w);
                 let resync_pad = ((inner_w - resync_w) * 0.5).max(0.0);
+                // Force LED resync sequence: 0x40 0x05, 0x07 stream, and 0x40 0x01 0x07 0xB4 0x30 commit.
                 let resync_label = if lang == Language::Vietnamese {
-                    "Đồng bộ lại phần cứng LED (0x40 0x05, 0x07 & 0xB4 Commit)"
+                    "Đồng bộ lại phần cứng LED"
                 } else {
-                    "Force Hardware LED Resync (0x40 0x05, 0x07 & 0xB4 Commit)"
+                    "Force Hardware LED Resync"
                 };
                 ui.horizontal(|ui| {
                     ui.add_space(resync_pad);
@@ -904,17 +1163,22 @@ impl Em624App {
                             egui::Button::new(icon_label_colored(
                                 Icon::Refresh,
                                 resync_label,
-                                pal.text_primary,
+                                pal.accent,
                             ))
-                            .fill(pal.panel_bg)
                             .stroke(Stroke::new(1.0, pal.card_border)),
                         )
-                        .on_hover_text(
-                            "Sends all LED registers, 0x03F0..0x03FF footer, and 0x40 0x01 0x07 0xB4 0x30 commit to the mouse.",
-                        )
+                        .on_hover_text(tr(
+                            lang,
+                            "Re-sends all lighting settings and commits them directly to the mouse.",
+                            "Gửi lại toàn bộ thiết lập đèn LED và áp dụng trực tiếp lên chuột.",
+                        ))
                         .clicked()
                     {
-                        self.force_sync_led_now("Manual Hardware Resync");
+                        self.force_sync_led_now(tr(
+                            lang,
+                            "Manual Hardware Resync",
+                            "Đồng bộ LED thủ công",
+                        ));
                     }
                 });
             },
@@ -935,9 +1199,14 @@ impl Em624App {
                     ui.label(RichText::new(Strings::about_desc(lang)).color(pal.text_secondary));
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(format!("Version v{}", env!("CARGO_PKG_VERSION")))
-                            .strong()
-                            .color(Color32::from_rgb(16, 185, 129)),
+                        RichText::new(match lang {
+                            Language::English => format!("Version v{}", env!("CARGO_PKG_VERSION")),
+                            Language::Vietnamese => {
+                                format!("Phiên bản v{}", env!("CARGO_PKG_VERSION"))
+                            }
+                        })
+                        .strong()
+                        .color(Color32::from_rgb(16, 185, 129)),
                     );
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -945,7 +1214,7 @@ impl Em624App {
                         ui.hyperlink_to("AlexAn75541", "https://github.com/AlexAn75541");
                         ui.label("|");
                         ui.hyperlink_to(
-                            "GitHub Repository",
+                            Strings::github_repo(lang).trim_end_matches(':'),
                             "https://github.com/AlexAn75541/em624reverse",
                         );
                     });

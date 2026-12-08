@@ -1,6 +1,6 @@
-use super::buttons_tab::{format_binding_desc, slot_idx_to_button_num};
+use super::buttons_tab::slot_idx_to_button_num;
 use super::Em624App;
-use crate::i18n::Strings;
+use crate::i18n::{tr, Language, Strings};
 use eframe::egui::{self, Color32, Vec2};
 use em624_driver::macro_engine::pack_macros_to_profile;
 use em624_driver::profile::format_hid_key_name;
@@ -48,7 +48,7 @@ impl Em624App {
                     self.rebind_modifiers = p1;
                 }
             }
-            0x06 | 0x08 | 0x09 => {
+            0x06 | 0x07 | 0x08 | 0x09 | 0x0a | 0x0e => {
                 self.rebind_category = 3;
             }
             0x03 => match (p1, p2) {
@@ -79,9 +79,6 @@ impl Em624App {
                     self.rebind_category = 4;
                 }
             },
-            0x07 | 0x0a => {
-                self.rebind_category = 5;
-            }
             0x05 | 0x10 => {
                 self.rebind_category = 7;
             }
@@ -94,13 +91,14 @@ impl Em624App {
     pub fn render_rebind_modal(&mut self, ctx: &egui::Context, slot_idx: usize, is_gaming: bool) {
         let mut close_modal = false;
         let mut apply_binding = false;
+        let lang = self.config.language;
         let btn_num = slot_idx_to_button_num(slot_idx);
         let mode_label = if is_gaming {
-            Strings::game_mode_title(self.config.language)
+            Strings::game_mode_title(lang)
         } else {
-            Strings::office_mode_title(self.config.language)
+            Strings::office_mode_title(lang)
         };
-        let title = Strings::rebind_title(self.config.language, btn_num, mode_label);
+        let title = Strings::rebind_title(lang, btn_num, mode_label);
 
         egui::Window::new(title)
             .collapsible(false)
@@ -109,41 +107,72 @@ impl Em624App {
             .show(ctx, |ui| {
                 ui.set_width(460.0);
 
+                // Mode button tables: 0x00C0 (Office) and 0x00F1 (Gaming).
                 ui.label(
-                    egui::RichText::new(
-                        "Hardware bindings write to active mode table (0x00C0 Office or 0x00F1 Gaming) unless sync-both is checked.",
-                    )
+                    egui::RichText::new(tr(
+                        lang,
+                        "Hardware bindings write to the active mode table unless sync-both is checked.",
+                        "Phím gán sẽ lưu vào chế độ hiện tại trừ khi chọn đồng bộ cả hai chế độ.",
+                    ))
                     .small()
                     .color(Color32::from_rgb(140, 180, 230)),
                 );
                 ui.checkbox(
                     &mut self.rebind_sync_both_modes,
-                    "Sync binding to both Gaming & Office modes",
+                    tr(
+                        lang,
+                        "Sync binding to both Gaming & Office modes",
+                        "Đồng bộ phím gán cho cả Chế độ Game & Văn phòng",
+                    ),
                 );
                 ui.add_space(4.0);
 
                 ui.label(
-                    egui::RichText::new(Strings::step1_cat(self.config.language))
+                    egui::RichText::new(Strings::step1_cat(lang))
                         .strong()
                         .color(Color32::from_rgb(0, 242, 254)),
                 );
                 ui.add_space(4.0);
 
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.rebind_category, 0, "Mouse");
-                    ui.selectable_value(&mut self.rebind_category, 1, "Keyboard (Single)");
-                    ui.selectable_value(&mut self.rebind_category, 2, "Shortcut (Combo)");
-                    ui.selectable_value(&mut self.rebind_category, 3, "DPI / Special");
-                    ui.selectable_value(&mut self.rebind_category, 4, "Media");
-                    ui.selectable_value(&mut self.rebind_category, 5, "Productivity");
+                    ui.selectable_value(&mut self.rebind_category, 0, tr(lang, "Mouse", "Chuột"));
+                    ui.selectable_value(
+                        &mut self.rebind_category,
+                        1,
+                        tr(lang, "Keyboard (Single)", "Bàn phím (Đơn)"),
+                    );
+                    ui.selectable_value(
+                        &mut self.rebind_category,
+                        2,
+                        tr(lang, "Shortcut (Combo)", "Phím tắt (Tổ hợp)"),
+                    );
+                    ui.selectable_value(
+                        &mut self.rebind_category,
+                        3,
+                        tr(lang, "DPI / Special", "DPI / Đặc biệt"),
+                    );
+                    ui.selectable_value(
+                        &mut self.rebind_category,
+                        4,
+                        tr(lang, "Media", "Đa phương tiện"),
+                    );
+                    ui.selectable_value(
+                        &mut self.rebind_category,
+                        5,
+                        tr(lang, "Productivity", "Tiện ích"),
+                    );
                     ui.selectable_value(&mut self.rebind_category, 7, "Macro");
-                    ui.selectable_value(&mut self.rebind_category, 6, "Disable");
+                    ui.selectable_value(
+                        &mut self.rebind_category,
+                        6,
+                        tr(lang, "Disable", "Vô hiệu hóa"),
+                    );
                 });
 
                 ui.separator();
 
                 ui.label(
-                    egui::RichText::new(Strings::step2_key(self.config.language))
+                    egui::RichText::new(Strings::step2_key(lang))
                         .strong()
                         .color(Color32::from_rgb(0, 242, 254)),
                 );
@@ -152,29 +181,33 @@ impl Em624App {
                 egui::ScrollArea::vertical()
                     .max_height(260.0)
                     .show(ui, |ui| match self.rebind_category {
-                        0 => self.render_category_mouse(ui),
-                        1 => self.render_category_single_key(ui),
-                        2 => self.render_category_shortcut(ui),
-                        3 => self.render_category_special(ui),
-                        4 => self.render_category_media(ui),
-                        5 => self.render_category_productivity(ui),
-                        7 => self.render_category_macro(ui),
+                        0 => self.render_category_mouse(ui, lang),
+                        1 => self.render_category_single_key(ui, lang),
+                        2 => self.render_category_shortcut(ui, lang),
+                        3 => self.render_category_special(ui, lang),
+                        4 => self.render_category_media(ui, lang),
+                        5 => self.render_category_productivity(ui, lang),
+                        7 => self.render_category_macro(ui, lang),
                         _ => {
                             self.rebind_candidate = Some([0x00, 0x00, 0x00, 0x00]);
-                            ui.label("This button will be disabled (no action).");
+                            ui.label(tr(
+                                lang,
+                                "This button will be disabled (no action).",
+                                "Nút này sẽ bị vô hiệu hóa (không có tác dụng).",
+                            ));
                         }
                     });
 
                 ui.separator();
 
                 let preview_text = if let Some(bytes) = &self.rebind_candidate {
-                    format_binding_desc(bytes)
+                    Strings::format_binding_desc(bytes, lang)
                 } else {
-                    "None".to_string()
+                    tr(lang, "None", "Trống").to_string()
                 };
 
                 ui.horizontal(|ui| {
-                    ui.label("New Assignment:");
+                    ui.label(tr(lang, "New Assignment:", "Gán mới:"));
                     ui.label(
                         egui::RichText::new(preview_text)
                             .strong()
@@ -189,7 +222,7 @@ impl Em624App {
                         .add_sized(
                             [160.0, 30.0],
                             egui::Button::new(
-                                egui::RichText::new(Strings::done_btn(self.config.language))
+                                egui::RichText::new(Strings::done_btn(lang))
                                     .strong()
                                     .color(Color32::BLACK),
                             )
@@ -203,7 +236,7 @@ impl Em624App {
                     if ui
                         .add_sized(
                             [100.0, 30.0],
-                            egui::Button::new(Strings::cancel_btn(self.config.language)),
+                            egui::Button::new(Strings::cancel_btn(lang)),
                         )
                         .clicked()
                     {
@@ -216,6 +249,7 @@ impl Em624App {
             if let Some(binding) = self.rebind_candidate {
                 if binding[0] == 0x10 {
                     let _ = pack_macros_to_profile(&self.macro_bank, &mut self.profile.raw);
+                    self.log_macro_budget("bind_macro");
                 }
                 if self.rebind_sync_both_modes {
                     self.profile.set_button_binding(slot_idx - 1, binding);
@@ -224,7 +258,14 @@ impl Em624App {
                         .set_mode_button_binding(is_gaming, slot_idx - 1, binding);
                 }
                 self.save_to_cached_profile();
-                let desc = format_binding_desc(&binding);
+                let desc = Strings::format_binding_desc(&binding, lang);
+                let mode_tag = if self.rebind_sync_both_modes {
+                    tr(lang, "Both Modes", "Cả 2 chế độ")
+                } else if is_gaming {
+                    tr(lang, "Gaming", "Game")
+                } else {
+                    tr(lang, "Office", "Văn phòng")
+                };
                 self.log_debug(&format!(
                     "[REBIND_APPLY] mode={} both={} btn={} slot={} bytes={:02X?} desc='{}'",
                     if is_gaming { "Gaming" } else { "Office" },
@@ -234,18 +275,11 @@ impl Em624App {
                     binding,
                     desc
                 ));
-                self.status_message = format!(
-                    "Button {} ({}) configured to '{}'. Click 'Flash to Mouse' to apply.",
-                    btn_num,
-                    if self.rebind_sync_both_modes {
-                        "Both Modes"
-                    } else if is_gaming {
-                        "Gaming"
-                    } else {
-                        "Office"
-                    },
-                    desc
-                );
+                let summary = match lang {
+                    Language::English => format!("Button {} ({}) -> '{}'", btn_num, mode_tag, desc),
+                    Language::Vietnamese => format!("Nút {} ({}) -> '{}'", btn_num, mode_tag, desc),
+                };
+                self.dispatch_keybind_sync(binding[0] == 0x10, &summary);
             }
             self.editing_slot = None;
         } else if close_modal {
@@ -254,19 +288,44 @@ impl Em624App {
         }
     }
 
-    fn render_category_mouse(&mut self, ui: &mut egui::Ui) {
-        ui.label("Standard mouse buttons:");
+    fn render_category_mouse(&mut self, ui: &mut egui::Ui, lang: Language) {
+        ui.label(tr(
+            lang,
+            "Standard mouse buttons:",
+            "Các nút chuột tiêu chuẩn:",
+        ));
         ui.add_space(4.0);
 
         let options = [
-            ("Left Click", [0x01, 0x01, 0x00, 0x00]),
-            ("Right Click", [0x01, 0x02, 0x00, 0x00]),
-            ("Middle Click", [0x01, 0x04, 0x00, 0x00]),
-            ("Forward (Browser Side 1)", [0x01, 0x08, 0x00, 0x00]),
-            ("Backward (Browser Side 2)", [0x01, 0x10, 0x00, 0x00]),
-            ("Double Click (Left x2)", [0x06, 0x01, 0x02, 0x1e]),
-            ("Scroll Up", [0x01, 0x00, 0x01, 0x00]),
-            ("Scroll Down", [0x01, 0x00, 0xff, 0x00]),
+            (
+                tr(lang, "Left Click", "Chuột Trái"),
+                [0x01, 0x01, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "Right Click", "Chuột Phải"),
+                [0x01, 0x02, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "Middle Click", "Chuột Giữa"),
+                [0x01, 0x04, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "Forward (Browser Side 1)", "Tiến (Nút hông 1)"),
+                [0x01, 0x10, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "Backward (Browser Side 2)", "Lùi (Nút hông 2)"),
+                [0x01, 0x08, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "Double Click (Left x2)", "Nhấn đúp (Trái x2)"),
+                [0x06, 0x01, 0x02, 0x1e],
+            ),
+            (tr(lang, "Scroll Up", "Cuộn Lên"), [0x01, 0x00, 0x01, 0x00]),
+            (
+                tr(lang, "Scroll Down", "Cuộn Xuống"),
+                [0x01, 0x00, 0xff, 0x00],
+            ),
         ];
 
         for (label, bytes) in options {
@@ -277,14 +336,22 @@ impl Em624App {
         }
     }
 
-    fn render_category_single_key(&mut self, ui: &mut egui::Ui) {
+    fn render_category_single_key(&mut self, ui: &mut egui::Ui, lang: Language) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.rebind_subtab, 0, "Letters");
-            ui.selectable_value(&mut self.rebind_subtab, 1, "Numbers");
-            ui.selectable_value(&mut self.rebind_subtab, 2, "Numpad");
+            ui.selectable_value(&mut self.rebind_subtab, 0, tr(lang, "Letters", "Chữ cái"));
+            ui.selectable_value(&mut self.rebind_subtab, 1, tr(lang, "Numbers", "Chữ số"));
+            ui.selectable_value(
+                &mut self.rebind_subtab,
+                2,
+                tr(lang, "Numpad", "Bàn phím số"),
+            );
             ui.selectable_value(&mut self.rebind_subtab, 3, "F1..F12");
-            ui.selectable_value(&mut self.rebind_subtab, 4, "Navigation");
-            ui.selectable_value(&mut self.rebind_subtab, 5, "Symbols");
+            ui.selectable_value(
+                &mut self.rebind_subtab,
+                4,
+                tr(lang, "Navigation", "Điều hướng"),
+            );
+            ui.selectable_value(&mut self.rebind_subtab, 5, tr(lang, "Symbols", "Ký hiệu"));
         });
         ui.separator();
 
@@ -326,7 +393,11 @@ impl Em624App {
                 });
             }
             2 => {
-                ui.label("Full Numpad keys (dedicated scancodes):");
+                ui.label(tr(
+                    lang,
+                    "Full Numpad keys (dedicated scancodes):",
+                    "Phím bàn phím số Numpad (mã riêng biệt):",
+                ));
                 ui.add_space(4.0);
                 let numpad_keys = [
                     (0x59, "Num 1"),
@@ -389,13 +460,13 @@ impl Em624App {
                     (0x4d, "End"),
                     (0x49, "Insert"),
                     (0x4c, "Delete"),
-                    (0x52, "Up Arrow"),
-                    (0x51, "Down Arrow"),
-                    (0x50, "Left Arrow"),
-                    (0x4f, "Right Arrow"),
+                    (0x52, tr(lang, "Up Arrow", "Mũi tên Lên")),
+                    (0x51, tr(lang, "Down Arrow", "Mũi tên Xuống")),
+                    (0x50, tr(lang, "Left Arrow", "Mũi tên Trái")),
+                    (0x4f, tr(lang, "Right Arrow", "Mũi tên Phải")),
                     (0x28, "Enter"),
                     (0x29, "Esc"),
-                    (0x2c, "Space"),
+                    (0x2c, tr(lang, "Space", "Phím Cách")),
                     (0x2b, "Tab"),
                     (0x2a, "Backspace"),
                     (0x39, "Caps Lock"),
@@ -408,7 +479,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([80.0, 28.0], egui::Button::selectable(is_sel, label))
+                            .add_sized([92.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
@@ -419,17 +490,17 @@ impl Em624App {
             }
             _ => {
                 let sym_keys = [
-                    (0x2d, "- Minus"),
-                    (0x2e, "= Equals"),
-                    (0x2f, "[ Left Bracket"),
-                    (0x30, "] Right Bracket"),
-                    (0x31, "\\ Backslash"),
-                    (0x33, "; Semicolon"),
-                    (0x34, "' Quote"),
-                    (0x35, "` Grave"),
-                    (0x36, ", Comma"),
-                    (0x37, ". Period"),
-                    (0x38, "/ Slash"),
+                    (0x2d, tr(lang, "- Minus", "- Dấu trừ")),
+                    (0x2e, tr(lang, "= Equals", "= Dấu bằng")),
+                    (0x2f, tr(lang, "[ Left Bracket", "[ Ngoặc mở")),
+                    (0x30, tr(lang, "] Right Bracket", "] Ngoặc đóng")),
+                    (0x31, tr(lang, "\\ Backslash", "\\ Gạch chéo ngược")),
+                    (0x33, tr(lang, "; Semicolon", "; Chấm phẩy")),
+                    (0x34, tr(lang, "' Quote", "' Nháy đơn")),
+                    (0x35, tr(lang, "` Grave", "` Dấu huyền")),
+                    (0x36, tr(lang, ", Comma", ", Dấu phẩy")),
+                    (0x37, tr(lang, ". Period", ". Dấu chấm")),
+                    (0x38, tr(lang, "/ Slash", "/ Gạch chéo")),
                 ];
                 ui.horizontal_wrapped(|ui| {
                     for (code, label) in sym_keys {
@@ -438,7 +509,7 @@ impl Em624App {
                             .map(|b| b[0] == 0x02 && b[1] == 0x00 && b[2] == code)
                             .unwrap_or(false);
                         if ui
-                            .add_sized([110.0, 28.0], egui::Button::selectable(is_sel, label))
+                            .add_sized([122.0, 28.0], egui::Button::selectable(is_sel, label))
                             .clicked()
                         {
                             self.rebind_candidate = Some([0x02, 0x00, code, 0x00]);
@@ -450,8 +521,8 @@ impl Em624App {
         }
     }
 
-    fn render_category_shortcut(&mut self, ui: &mut egui::Ui) {
-        ui.label("Select modifier keys:");
+    fn render_category_shortcut(&mut self, ui: &mut egui::Ui, lang: Language) {
+        ui.label(tr(lang, "Select modifier keys:", "Chọn phím bổ trợ:"));
         ui.horizontal(|ui| {
             let mut ctrl = (self.rebind_modifiers & 0x01) != 0;
             if ui.checkbox(&mut ctrl, "Ctrl").changed() {
@@ -491,7 +562,7 @@ impl Em624App {
         });
 
         ui.add_space(6.0);
-        ui.label("Select target key:");
+        ui.label(tr(lang, "Select target key:", "Chọn phím đích:"));
         egui::ComboBox::from_label("")
             .selected_text(format_hid_key_name(self.rebind_key_code))
             .show_ui(ui, |ui| {
@@ -512,15 +583,38 @@ impl Em624App {
         self.rebind_candidate = Some([0x02, self.rebind_modifiers, self.rebind_key_code, 0x00]);
     }
 
-    fn render_category_special(&mut self, ui: &mut egui::Ui) {
+    fn render_category_special(&mut self, ui: &mut egui::Ui, lang: Language) {
         let specials = [
-            ("DPI Loop (Cycle All)", [0x08, 0x00, 0x00, 0x00]),
-            ("DPI +", [0x09, 0x02, 0x00, 0x00]),
-            ("DPI -", [0x09, 0x03, 0x00, 0x00]),
-            ("Fire Key (Rapid Burst)", [0x06, 0x92, 0x00, 0x1e]),
-            ("Office Mode Switch", [0x09, 0x00, 0x00, 0x00]),
-            ("Game Mode Switch", [0x09, 0x01, 0x00, 0x00]),
-            ("LED Mode Switch", [0x0a, 0x01, 0x00, 0x00]),
+            (
+                tr(lang, "DPI Loop (Cycle All)", "Xoay vòng DPI"),
+                [0x09, 0x00, 0x00, 0x00],
+            ),
+            ("DPI +", [0x09, 0x01, 0x00, 0x00]),
+            ("DPI -", [0x09, 0x02, 0x00, 0x00]),
+            (
+                tr(lang, "Fire Key (Rapid Burst)", "Phím Bắn Nhanh (Fire Key)"),
+                [0x06, 0x92, 0x00, 0x1e],
+            ),
+            (
+                tr(lang, "Office Mode Switch", "Chuyển Chế độ Văn phòng"),
+                [0x07, 0x80, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "Game Mode Switch", "Chuyển Chế độ Game"),
+                [0x07, 0x81, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "Mode Cycle", "Xoay vòng Chế độ"),
+                [0x07, 0x00, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "LED ON/OFF Toggle", "Bật/Tắt Đèn LED"),
+                [0x08, 0x00, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "LED Mode Switch", "Đổi chế độ LED"),
+                [0x0e, 0x00, 0x00, 0x00],
+            ),
         ];
 
         for (label, bytes) in specials {
@@ -531,16 +625,34 @@ impl Em624App {
         }
     }
 
-    fn render_category_media(&mut self, ui: &mut egui::Ui) {
+    fn render_category_media(&mut self, ui: &mut egui::Ui, lang: Language) {
         let media = [
-            ("Play / Pause", [0x03, 0x00, 0xcd, 0x00]),
-            ("Next Track", [0x03, 0x00, 0xb5, 0x00]),
-            ("Previous Track", [0x03, 0x00, 0xb6, 0x00]),
-            ("Stop", [0x03, 0x00, 0xb7, 0x00]),
-            ("Volume +", [0x03, 0x00, 0xe9, 0x00]),
-            ("Volume -", [0x03, 0x00, 0xea, 0x00]),
-            ("Mute", [0x03, 0x00, 0xe2, 0x00]),
-            ("Media Player", [0x03, 0x01, 0x83, 0x00]),
+            (
+                tr(lang, "Play / Pause", "Phát / Tạm dừng"),
+                [0x03, 0x00, 0xcd, 0x00],
+            ),
+            (
+                tr(lang, "Next Track", "Bài tiếp theo"),
+                [0x03, 0x00, 0xb5, 0x00],
+            ),
+            (
+                tr(lang, "Previous Track", "Bài trước"),
+                [0x03, 0x00, 0xb6, 0x00],
+            ),
+            (tr(lang, "Stop", "Dừng phát"), [0x03, 0x00, 0xb7, 0x00]),
+            (
+                tr(lang, "Volume +", "Tăng âm lượng"),
+                [0x03, 0x00, 0xe9, 0x00],
+            ),
+            (
+                tr(lang, "Volume -", "Giảm âm lượng"),
+                [0x03, 0x00, 0xea, 0x00],
+            ),
+            (tr(lang, "Mute", "Tắt tiếng"), [0x03, 0x00, 0xe2, 0x00]),
+            (
+                tr(lang, "Media Player", "Trình phát nhạc"),
+                [0x03, 0x01, 0x83, 0x00],
+            ),
         ];
 
         for (label, bytes) in media {
@@ -551,18 +663,49 @@ impl Em624App {
         }
     }
 
-    fn render_category_productivity(&mut self, ui: &mut egui::Ui) {
+    fn render_category_productivity(&mut self, ui: &mut egui::Ui, lang: Language) {
         let prod = [
-            ("Desktop (Win+D)", [0x02, 0x08, 0x07, 0x00]),
-            ("Snip (Shift+Win+S)", [0x02, 0x0a, 0x16, 0x00]),
-            ("Calculator", [0x03, 0x01, 0x92, 0x00]),
-            ("My Computer", [0x03, 0x01, 0x94, 0x00]),
-            ("Email Client", [0x03, 0x01, 0x8a, 0x00]),
-            ("Web Back", [0x03, 0x02, 0x24, 0x00]),
-            ("Web Forward", [0x03, 0x02, 0x25, 0x00]),
-            ("Web Home", [0x03, 0x02, 0x23, 0x00]),
-            ("Web Refresh", [0x03, 0x02, 0x27, 0x00]),
-            ("LED Mode Cycle", [0x0a, 0x01, 0x00, 0x00]),
+            (
+                tr(lang, "Desktop (Win+D)", "Màn hình chính (Win+D)"),
+                [0x02, 0x08, 0x07, 0x00],
+            ),
+            (
+                tr(lang, "Snip (Shift+Win+S)", "Chụp màn hình (Shift+Win+S)"),
+                [0x02, 0x0a, 0x16, 0x00],
+            ),
+            (tr(lang, "Calculator", "Máy tính"), [0x03, 0x01, 0x92, 0x00]),
+            (
+                tr(lang, "My Computer", "Máy tính của tôi"),
+                [0x03, 0x01, 0x94, 0x00],
+            ),
+            (
+                tr(lang, "Email Client", "Ứng dụng Thư"),
+                [0x03, 0x01, 0x8a, 0x00],
+            ),
+            (
+                tr(lang, "Web Back", "Trình duyệt: Quay lại"),
+                [0x03, 0x02, 0x24, 0x00],
+            ),
+            (
+                tr(lang, "Web Forward", "Trình duyệt: Tiến tới"),
+                [0x03, 0x02, 0x25, 0x00],
+            ),
+            (
+                tr(lang, "Web Home", "Trình duyệt: Trang chủ"),
+                [0x03, 0x02, 0x23, 0x00],
+            ),
+            (
+                tr(lang, "Web Refresh", "Trình duyệt: Tải lại"),
+                [0x03, 0x02, 0x27, 0x00],
+            ),
+            (
+                tr(lang, "LED Mode Cycle", "Xoay vòng chế độ LED"),
+                [0x0e, 0x00, 0x00, 0x00],
+            ),
+            (
+                tr(lang, "LED ON/OFF Toggle", "Bật/Tắt Đèn LED"),
+                [0x08, 0x00, 0x00, 0x00],
+            ),
         ];
 
         for (label, bytes) in prod {
@@ -573,19 +716,24 @@ impl Em624App {
         }
     }
 
-    fn render_category_macro(&mut self, ui: &mut egui::Ui) {
+    fn render_category_macro(&mut self, ui: &mut egui::Ui, lang: Language) {
+        // Packs macros into EEPROM 0x01F0..0x03EF and writes [0x10, hi, lo, 0x00] button record.
         ui.label(
-            egui::RichText::new(
-                "Select a macro from Macro Manager (packs to EEPROM 0x01F0..0x03EF and binds [0x10, hi, lo, 0x00]):",
-            )
+            egui::RichText::new(tr(
+                lang,
+                "Select a macro from Macro Manager:",
+                "Chọn một macro từ Quản lý Macro:",
+            ))
             .small(),
         );
         ui.add_space(6.0);
         if self.macro_bank.macros.is_empty() {
             ui.label(
-                egui::RichText::new(
+                egui::RichText::new(tr(
+                    lang,
                     "No macros in Macro Manager yet. Go to Macro Manager tab to create one.",
-                )
+                    "Chưa có macro nào. Hãy vào mục Quản lý Macro để tạo mới.",
+                ))
                 .color(Color32::from_rgb(255, 180, 0)),
             );
             return;
@@ -599,24 +747,38 @@ impl Em624App {
                     let [hi, lo] = off.to_be_bytes();
                     let target = [0x10, hi, lo, 0x00];
                     let is_selected = self.rebind_candidate == Some(target);
-                    let label = format!(
-                        "Macro #{}: {} ({} steps, {}B @0x{:04X})",
-                        idx + 1,
-                        macro_item.name,
-                        macro_item.actions.len(),
-                        len,
-                        off
-                    );
+                    // EEPROM byte offset: off
+                    let label = match lang {
+                        Language::English => format!(
+                            "Macro #{}: {} ({} steps, {}B)",
+                            idx + 1,
+                            macro_item.name,
+                            macro_item.actions.len(),
+                            len
+                        ),
+                        Language::Vietnamese => format!(
+                            "Macro #{}: {} ({} bước, {}B)",
+                            idx + 1,
+                            macro_item.name,
+                            macro_item.actions.len(),
+                            len
+                        ),
+                    };
                     if ui.selectable_label(is_selected, label).clicked() {
                         self.rebind_candidate = Some(target);
                     }
                 }
             }
             Err(e) => {
-                ui.label(
-                    egui::RichText::new(format!("Cannot pack macros into 512B EEPROM: {e}"))
-                        .color(Color32::from_rgb(255, 71, 87)),
-                );
+                let err_text = match lang {
+                    Language::English => {
+                        format!("Cannot pack macros into 512B onboard memory: {e}")
+                    }
+                    Language::Vietnamese => {
+                        format!("Không thể đóng gói macro vào bộ nhớ 512B trên chuột: {e}")
+                    }
+                };
+                ui.label(egui::RichText::new(err_text).color(Color32::from_rgb(255, 71, 87)));
             }
         }
     }

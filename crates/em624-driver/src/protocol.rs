@@ -9,6 +9,9 @@ pub const READ_PROFILE: [u8; 8] = [0x40, 0x09, 0x00, 0x00, 0x08, 0x00, 0x00, 0x0
 pub const CHIP_ID_CMD: [u8; 8] = [0x40, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 pub const LED_COMMIT_CMD: [u8; 8] = [0x40, 0x01, 0x07, 0xb4, 0x30, 0x00, 0x00, 0x00];
 pub const COMMIT_0E_CMD: [u8; 8] = [0x40, 0x0e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+pub const MCU_RAM_LED_SPEED: u16 = 0x07c4;
+pub const MCU_RAM_LED_BRIGHTNESS: u16 = 0x07c5;
+pub const MCU_RAM_LED_COMMIT: u16 = 0x07b4;
 pub const DPI_STEPS: [u32; 15] = [
     200, 400, 600, 800, 1000, 1200, 1600, 2000, 2400, 3200, 4800, 6400, 8000, 10000, 12000,
 ];
@@ -73,6 +76,20 @@ pub fn build_register_write_3b(addr: u16, values: &[u8]) -> Result<[u8; 8]> {
     cmd[4..4 + values.len()].copy_from_slice(values);
     cmd[7] = values.len() as u8;
     Ok(cmd)
+}
+
+/// Build one `0x40 0x01` MCU RAM command (`FUN_005b7e18` / `cb_MCULEDNumChange`).
+pub fn build_mcu_ram_write(addr: u16, value: u8) -> [u8; 8] {
+    [
+        0x40,
+        0x01,
+        ((addr >> 8) & 0xff) as u8,
+        (addr & 0xff) as u8,
+        value,
+        0x00,
+        0x00,
+        0x00,
+    ]
 }
 
 pub fn append_chunk(profile: &mut Vec<u8>, report: &[u8]) -> std::result::Result<(), &'static str> {
@@ -199,9 +216,8 @@ pub fn inspect_summary(profile: &[u8]) -> std::result::Result<String, &'static s
     } else {
         "Gaming(0x01)"
     };
-    let upper = (profile[0x00a6] >> 3) & 0x07;
-    let stage_count = if upper == 0 { 6 } else { (upper + 1).min(6) };
-    let active_stage = (profile[0x00a6] & 0x07) + 1;
+    let stage_count = profile[0x002b].min(5) + 1;
+    let active_stage = (profile[0x00a6] & 0x07).min(stage_count - 1) + 1;
     let fire_hex: String = profile[0x0122..0x012e]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -211,7 +227,7 @@ pub fn inspect_summary(profile: &[u8]) -> std::result::Result<String, &'static s
         .map(|b| format!("{b:02x}"))
         .collect();
     Ok(format!(
-        "hz={} ori=0x{:02x} mode={} stages={}/{} dpis={:?} led(a5=0x{:02x},a7=0x{:02x},spd38=0x{:02x}) fire[122..12d]={} footer[3f8..3ff]={} bad_chk={:?}",
+        "hz={} ori=0x{:02x} mode={} stages={}/{} dpis={:?} led(a5=0x{:02x},spd3f8=0x{:02x},bri3f9=0x{:02x}) fire[122..12d]={} footer[3f8..3ff]={} bad_chk={:?}",
         polling_rate_hz(profile),
         profile[0x0006],
         mode,
@@ -219,8 +235,8 @@ pub fn inspect_summary(profile: &[u8]) -> std::result::Result<String, &'static s
         stage_count,
         dpi_stages(profile),
         profile[0x00a5],
-        profile[0x00a7],
-        profile[0x0038],
+        profile[0x03f8],
+        profile[0x03f9],
         fire_hex,
         footer_hex,
         bad
@@ -245,9 +261,10 @@ pub fn region_label(offset: usize) -> &'static str {
         0x0000..=0x0003 => "magic",
         0x0004 => "polling/sensor_04",
         0x0005..=0x0008 => "sensor_fuses",
+        0x002b => "dpi_stage_count",
         0x002c..=0x002e => "dpi_nibbles",
-        0x0038 => "led_speed",
-        0x0039..=0x004d => "dpi_rgb",
+        0x0039..=0x0056 => "breathing_palette_rgb",
+        0x0057..=0x0068 => "dpi_stage_rgb",
         0x00a3 => "chk_sector0",
         0x00a4..=0x00ae => "mode_led_dpi_ctrl",
         0x00bf => "chk_sector1",
@@ -341,6 +358,14 @@ mod tests {
         );
         assert!(build_register_write_3b(0x00a4, &[]).is_err());
         assert!(build_register_write_3b(0x00a4, &[1, 2, 3, 4]).is_err());
+        assert_eq!(
+            build_mcu_ram_write(MCU_RAM_LED_SPEED, 0x02),
+            [0x40, 0x01, 0x07, 0xc4, 0x02, 0x00, 0x00, 0x00]
+        );
+        assert_eq!(
+            build_mcu_ram_write(MCU_RAM_LED_COMMIT, 0x30),
+            LED_COMMIT_CMD
+        );
     }
 
     #[test]

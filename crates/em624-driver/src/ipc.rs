@@ -1,12 +1,48 @@
 use crate::debug_log;
 use crate::device::{list_hid_devices, Em624Device, HidDeviceSummary};
-use crate::profile::MouseProfile;
-use anyhow::{Context, Result};
+use crate::profile::{MouseProfile, PROFILE_MAGIC, PROFILE_SIZE};
+use anyhow::{bail, Context, Result};
 use hidapi::HidApi;
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+const MAX_IPC_LINE_BYTES: usize = 64 * 1024;
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    let mut line = String::new();
+    let n = limited.read_line(&mut line)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if line.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "IPC frame exceeds maximum allowed size",
+        ));
+    }
+    Ok(Some(line))
+}
+
+fn validate_profile_payload(kind: &str, raw: &[u8]) -> Result<()> {
+    if raw.len() != PROFILE_SIZE || raw[0..4] != PROFILE_MAGIC {
+        debug_log::log(
+            "SEC_IPC",
+            &format!(
+                "rejected {kind} payload: len={} magic={:02x?}",
+                raw.len(),
+                &raw[..raw.len().min(4)]
+            ),
+        );
+        bail!("Invalid {kind} profile payload");
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DriverStatusInfo {
@@ -36,6 +72,17 @@ pub enum IpcRequest {
         pid: Option<u16>,
     },
     SyncLed {
+        raw: Vec<u8>,
+        vid: Option<u16>,
+        pid: Option<u16>,
+    },
+    SyncKeybinds {
+        raw: Vec<u8>,
+        include_macros: bool,
+        vid: Option<u16>,
+        pid: Option<u16>,
+    },
+    SyncDpi {
         raw: Vec<u8>,
         vid: Option<u16>,
         pid: Option<u16>,
@@ -104,6 +151,8 @@ fn req_name(req: &IpcRequest) -> &'static str {
         IpcRequest::ReadProfile { .. } => "ReadProfile",
         IpcRequest::WriteProfile { .. } => "WriteProfile",
         IpcRequest::SyncLed { .. } => "SyncLed",
+        IpcRequest::SyncKeybinds { .. } => "SyncKeybinds",
+        IpcRequest::SyncDpi { .. } => "SyncDpi",
         IpcRequest::SwitchMode { .. } => "SwitchMode",
         IpcRequest::WriteRegisters3b { .. } => "WriteRegisters3b",
         IpcRequest::FixOrientation { .. } => "FixOrientation",
@@ -162,16 +211,42 @@ fn handle_request_inner(req: IpcRequest) -> Result<IpcResponse> {
             Ok(IpcResponse::Profile(data))
         }
         IpcRequest::WriteProfile { raw, vid, pid } => {
+            validate_profile_payload("WriteProfile", &raw)?;
             let dev = open_device(vid, pid)?;
             dev.write_profile(&raw)?;
             Ok(IpcResponse::Ok("Profile written to mouse".to_string()))
         }
         IpcRequest::SyncLed { raw, vid, pid } => {
+            validate_profile_payload("SyncLed", &raw)?;
             let dev = open_device(vid, pid)?;
             dev.sync_led_lighting(&raw)?;
             Ok(IpcResponse::Ok("LED lighting synced".to_string()))
         }
+        IpcRequest::SyncKeybinds {
+            raw,
+            include_macros,
+            vid,
+            pid,
+        } => {
+            validate_profile_payload("SyncKeybinds", &raw)?;
+            let dev = open_device(vid, pid)?;
+            dev.sync_keybinds_live(&raw, include_macros)?;
+            Ok(IpcResponse::Ok("Keybinds synced live".to_string()))
+        }
+        IpcRequest::SyncDpi { raw, vid, pid } => {
+            validate_profile_payload("SyncDpi", &raw)?;
+            let dev = open_device(vid, pid)?;
+            dev.sync_dpi_live(&raw)?;
+            Ok(IpcResponse::Ok("DPI stages synced live".to_string()))
+        }
         IpcRequest::SwitchMode { sector1, vid, pid } => {
+            if sector1.len() != 28 {
+                debug_log::log(
+                    "SEC_IPC",
+                    &format!("rejected SwitchMode payload: len={}", sector1.len()),
+                );
+                bail!("Invalid SwitchMode payload length: {}", sector1.len());
+            }
             let dev = open_device(vid, pid)?;
             dev.switch_mode_live(&sector1)?;
             Ok(IpcResponse::Ok("Mode switched live".to_string()))
@@ -182,6 +257,17 @@ fn handle_request_inner(req: IpcRequest) -> Result<IpcResponse> {
             vid,
             pid,
         } => {
+            if data.is_empty() || usize::from(start_addr).saturating_add(data.len()) > PROFILE_SIZE
+            {
+                debug_log::log(
+                    "SEC_IPC",
+                    &format!(
+                        "rejected WriteRegisters3b bounds: start=0x{start_addr:04x} len={}",
+                        data.len()
+                    ),
+                );
+                bail!("Invalid WriteRegisters3b bounds");
+            }
             let dev = open_device(vid, pid)?;
             dev.write_registers_3b(start_addr, &data)?;
             Ok(IpcResponse::Ok("Registers written".to_string()))
@@ -214,17 +300,31 @@ fn process_line<R: BufRead, W: Write>(
     writer: &mut W,
     lock: &Arc<Mutex<()>>,
 ) -> Result<()> {
-    let mut line = String::new();
-    let n = reader.read_line(&mut line)?;
-    if n == 0 {
-        return Ok(());
-    }
+    let line = match read_bounded_line(reader, MAX_IPC_LINE_BYTES) {
+        Ok(Some(line)) => line,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            debug_log::log(
+                "SEC_IPC",
+                &format!("rejected malformed/oversized IPC frame: {e}"),
+            );
+            let resp = IpcResponse::Err(format!("Invalid IPC request: {e}"));
+            let encoded = serde_json::to_string(&resp)?;
+            writer.write_all(encoded.as_bytes())?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+            return Ok(());
+        }
+    };
     let resp = match serde_json::from_str::<IpcRequest>(line.trim()) {
         Ok(req) => {
             let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             execute_direct_request(req)
         }
-        Err(e) => IpcResponse::Err(format!("Invalid IPC request: {e}")),
+        Err(e) => {
+            debug_log::log("SEC_IPC", &format!("rejected invalid IPC JSON: {e}"));
+            IpcResponse::Err(format!("Invalid IPC request: {e}"))
+        }
     };
     let encoded = serde_json::to_string(&resp)?;
     writer.write_all(encoded.as_bytes())?;
@@ -249,22 +349,36 @@ pub fn send_ipc_request(endpoint: &Path, req: &IpcRequest) -> std::io::Result<Ip
     stream.flush()?;
 
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
+    let line = read_bounded_line(&mut reader, MAX_IPC_LINE_BYTES)?.unwrap_or_default();
     serde_json::from_str(line.trim())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 #[cfg(unix)]
 pub fn serve_ipc(endpoint: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
 
     if let Some(parent) = endpoint.parent() {
         if !parent.as_os_str().is_empty() {
+            let existed = parent.exists();
             let _ = std::fs::create_dir_all(parent);
+            if !existed {
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
         }
     }
-    if endpoint.exists() {
+    if let Ok(meta) = std::fs::symlink_metadata(endpoint) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            debug_log::log(
+                "SEC_IPC",
+                &format!("refused unsafe Unix IPC endpoint at {}", endpoint.display()),
+            );
+            bail!(
+                "Refused unsafe Unix IPC endpoint path at {}",
+                endpoint.display()
+            );
+        }
         let _ = std::fs::remove_file(endpoint);
     }
 
@@ -274,6 +388,9 @@ pub fn serve_ipc(endpoint: &Path) -> Result<()> {
             endpoint.display()
         )
     })?;
+    std::fs::set_permissions(endpoint, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("Failed to harden permissions on {}", endpoint.display()))?;
+    debug_log::log("SEC_IPC", "unix ipc socket bound with mode 0600");
     let lock = Arc::new(Mutex::new(()));
 
     println!(
@@ -308,8 +425,7 @@ pub fn send_ipc_request(endpoint: &Path, req: &IpcRequest) -> std::io::Result<Ip
     file.write_all(b"\n")?;
     file.flush()?;
     let mut reader = BufReader::new(file);
-    let mut line = String::new();
-    reader.read_line(&mut line)?;
+    let line = read_bounded_line(&mut reader, MAX_IPC_LINE_BYTES)?.unwrap_or_default();
     serde_json::from_str(line.trim())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
@@ -322,7 +438,7 @@ pub fn serve_ipc(endpoint: &Path) -> Result<()> {
     use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
 
     let wide: Vec<u16> = endpoint
@@ -331,6 +447,10 @@ pub fn serve_ipc(endpoint: &Path) -> Result<()> {
         .chain(std::iter::once(0))
         .collect();
     let lock = Arc::new(Mutex::new(()));
+    debug_log::log(
+        "SEC_IPC",
+        "windows named pipe bound with PIPE_REJECT_REMOTE_CLIENTS",
+    );
     println!(
         "em624-driver v{} listening on Windows Named Pipe: {}",
         env!("CARGO_PKG_VERSION"),
@@ -342,7 +462,7 @@ pub fn serve_ipc(endpoint: &Path) -> Result<()> {
             CreateNamedPipeW(
                 wide.as_ptr(),
                 PIPE_ACCESS_DUPLEX,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 PIPE_UNLIMITED_INSTANCES,
                 65536,
                 65536,
@@ -433,5 +553,46 @@ mod tests {
 
         handle.join().unwrap();
         let _ = std::fs::remove_file(&sock_path);
+    }
+
+    #[test]
+    fn rejects_oversized_ipc_frame() {
+        let huge = format!("{}\n", "x".repeat(MAX_IPC_LINE_BYTES + 64));
+        let mut reader = BufReader::new(std::io::Cursor::new(huge.into_bytes()));
+        let mut out = Vec::new();
+        let lock = Arc::new(Mutex::new(()));
+        process_line(&mut reader, &mut out, &lock).unwrap();
+        let resp: IpcResponse = serde_json::from_slice(&out).unwrap();
+        assert!(matches!(resp, IpcResponse::Err(msg) if msg.contains("maximum allowed size")));
+    }
+
+    #[test]
+    fn rejects_invalid_ipc_payloads_before_usb() {
+        let bad_reqs = [
+            IpcRequest::WriteProfile {
+                raw: vec![0x00; 16],
+                vid: None,
+                pid: None,
+            },
+            IpcRequest::SyncLed {
+                raw: vec![0x00; PROFILE_SIZE],
+                vid: None,
+                pid: None,
+            },
+            IpcRequest::SwitchMode {
+                sector1: vec![0x01; 4],
+                vid: None,
+                pid: None,
+            },
+            IpcRequest::WriteRegisters3b {
+                start_addr: (PROFILE_SIZE as u16) - 2,
+                data: vec![1, 2, 3, 4],
+                vid: None,
+                pid: None,
+            },
+        ];
+        for req in bad_reqs {
+            assert!(matches!(execute_direct_request(req), IpcResponse::Err(_)));
+        }
     }
 }

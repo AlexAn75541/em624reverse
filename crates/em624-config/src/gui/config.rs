@@ -38,6 +38,10 @@ pub struct ThemePalette {
     pub badge_border: Color32,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct AppConfig {
@@ -60,12 +64,18 @@ pub struct AppConfig {
     pub free_window_resize: bool,
     #[serde(default)]
     pub auto_sync_led: bool,
+    #[serde(default)]
+    pub auto_scale: bool,
+    #[serde(default)]
+    pub show_macro_budget: bool,
+    #[serde(default = "default_true")]
+    pub hybrid_flash_replug: bool,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            ui_scale: 1.25,
+            ui_scale: 1.00,
             debug_mode: false,
             last_profile: None,
             theme: ThemeMode::Windows11Dark,
@@ -76,8 +86,106 @@ impl Default for AppConfig {
             custom_font_name: None,
             free_window_resize: false,
             auto_sync_led: false,
+            auto_scale: false,
+            show_macro_budget: false,
+            hybrid_flash_replug: true,
         }
     }
+}
+
+const MAX_CONFIG_BYTES: usize = 128 * 1024;
+
+fn read_bounded_string(path: &Path, max_bytes: usize) -> Option<String> {
+    use std::io::Read as _;
+    let file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take((max_bytes + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > max_bytes {
+        em624_driver::debug_log::log(
+            "SEC_CFG",
+            &format!(
+                "rejected oversized config file {} (> {max_bytes} bytes)",
+                path.display()
+            ),
+        );
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn is_safe_pointer_target(path: &Path) -> bool {
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        em624_driver::debug_log::log(
+            "SEC_CFG",
+            &format!(
+                "rejected unsafe config pointer traversal: {}",
+                path.display()
+            ),
+        );
+        return false;
+    }
+    if path.file_name().and_then(|n| n.to_str()) != Some("settings.json") {
+        em624_driver::debug_log::log(
+            "SEC_CFG",
+            &format!(
+                "rejected pointer target with unexpected filename: {}",
+                path.display()
+            ),
+        );
+        return false;
+    }
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            em624_driver::debug_log::log(
+                "SEC_CFG",
+                &format!("rejected symlink pointer target: {}", path.display()),
+            );
+            return false;
+        }
+    }
+    true
+}
+
+fn atomic_write_bytes(path: &Path, bytes: &[u8], restrict_mode: bool) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("config");
+    let tmp = parent.join(format!(".{name}.tmp.{}", std::process::id()));
+
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if restrict_mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let _ = restrict_mode;
+
+    {
+        let mut f = opts.open(&tmp)?;
+        if let Err(e) = f.write_all(bytes).and_then(|()| f.flush()) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 impl AppConfig {
@@ -120,13 +228,29 @@ impl AppConfig {
         PathBuf::from("em624/.config/settings_path.txt")
     }
 
+    pub fn sanitize(&mut self) {
+        let next_scale = if !self.ui_scale.is_finite() {
+            1.00
+        } else {
+            self.ui_scale.clamp(0.75, 1.50)
+        };
+        if (next_scale - self.ui_scale).abs() > f32::EPSILON || !self.ui_scale.is_finite() {
+            em624_driver::debug_log::log(
+                "SEC_CFG",
+                &format!("clamped ui_scale from {} to {next_scale}", self.ui_scale),
+            );
+            self.ui_scale = next_scale;
+        }
+    }
+
     pub fn load() -> Self {
         let ptr_file = Self::pointer_file();
-        if let Ok(ptr_content) = fs::read_to_string(&ptr_file) {
+        if let Some(ptr_content) = read_bounded_string(&ptr_file, 4096) {
             let target_cfg = PathBuf::from(ptr_content.trim());
-            if target_cfg.exists() {
-                if let Ok(data) = fs::read_to_string(&target_cfg) {
-                    if let Ok(cfg) = serde_json::from_str::<AppConfig>(&data) {
+            if is_safe_pointer_target(&target_cfg) && target_cfg.exists() {
+                if let Some(data) = read_bounded_string(&target_cfg, MAX_CONFIG_BYTES) {
+                    if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
+                        cfg.sanitize();
                         return cfg;
                     }
                 }
@@ -134,15 +258,17 @@ impl AppConfig {
         }
 
         let default_path = Path::new("em624/.config/settings.json");
-        if let Ok(data) = fs::read_to_string(default_path) {
-            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&data) {
+        if let Some(data) = read_bounded_string(default_path, MAX_CONFIG_BYTES) {
+            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
+                cfg.sanitize();
                 return cfg;
             }
         }
 
         let legacy_path = Path::new(".config/settings.json");
-        if let Ok(data) = fs::read_to_string(legacy_path) {
-            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&data) {
+        if let Some(data) = read_bounded_string(legacy_path, MAX_CONFIG_BYTES) {
+            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
+                cfg.sanitize();
                 cfg.save();
                 return cfg;
             }
@@ -154,18 +280,24 @@ impl AppConfig {
     }
 
     pub fn save(&self) {
-        let dir = self.config_dir();
-        let _ = fs::create_dir_all(&dir);
+        let mut clean = self.clone();
+        clean.sanitize();
+        let dir = clean.config_dir();
         let settings_path = dir.join("settings.json");
-        if let Ok(json) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(&settings_path, json);
+        if let Ok(json) = serde_json::to_string_pretty(&clean) {
+            if let Err(e) = atomic_write_bytes(&settings_path, json.as_bytes(), true) {
+                em624_driver::debug_log::log(
+                    "SEC_CFG",
+                    &format!("failed atomic write of {}: {e}", settings_path.display()),
+                );
+            }
         }
 
-        if let Some(ref _custom) = self.custom_data_dir {
-            let _ = fs::create_dir_all("em624/.config");
-            let _ = fs::write(
-                Self::pointer_file(),
+        if let Some(ref _custom) = clean.custom_data_dir {
+            let _ = atomic_write_bytes(
+                &Self::pointer_file(),
                 settings_path.to_string_lossy().as_bytes(),
+                false,
             );
         }
     }
@@ -321,4 +453,40 @@ pub fn format_time_date_log() -> String {
 
 pub fn trim_working_set() {
     em624_driver::platform::trim_working_set();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hybrid_flash_replug_defaults_true_for_legacy_json() {
+        let cfg: AppConfig = serde_json::from_str(r#"{"ui_scale": 1.0}"#).unwrap();
+        assert!(cfg.hybrid_flash_replug);
+    }
+
+    #[test]
+    fn sanitize_clamps_invalid_ui_scale() {
+        let mut cfg = AppConfig {
+            ui_scale: 9.5,
+            ..Default::default()
+        };
+        cfg.sanitize();
+        assert!((cfg.ui_scale - 1.50).abs() < f32::EPSILON);
+
+        cfg.ui_scale = f32::NAN;
+        cfg.sanitize();
+        assert!((cfg.ui_scale - 1.00).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn rejects_unsafe_pointer_targets() {
+        assert!(!is_safe_pointer_target(Path::new(
+            "../outside/settings.json"
+        )));
+        assert!(!is_safe_pointer_target(Path::new("/tmp/other.json")));
+        assert!(is_safe_pointer_target(Path::new(
+            "/tmp/em624/.config/settings.json"
+        )));
+    }
 }

@@ -18,10 +18,10 @@ pub const OP_MOUSE_RIGHT_DOWN: u8 = 0xa2;
 pub const OP_MOUSE_RIGHT_UP: u8 = 0x22;
 pub const OP_MOUSE_MIDDLE_DOWN: u8 = 0xa4;
 pub const OP_MOUSE_MIDDLE_UP: u8 = 0x24;
-pub const OP_MOUSE_FORWARD_DOWN: u8 = 0xa8;
-pub const OP_MOUSE_FORWARD_UP: u8 = 0x28;
-pub const OP_MOUSE_BACKWARD_DOWN: u8 = 0xb0;
-pub const OP_MOUSE_BACKWARD_UP: u8 = 0x30;
+pub const OP_MOUSE_BACKWARD_DOWN: u8 = 0xa8;
+pub const OP_MOUSE_BACKWARD_UP: u8 = 0x28;
+pub const OP_MOUSE_FORWARD_DOWN: u8 = 0xb0;
+pub const OP_MOUSE_FORWARD_UP: u8 = 0x30;
 
 pub const OP_KEY_DOWN: u8 = 0x82;
 pub const OP_KEY_UP: u8 = 0x02;
@@ -631,8 +631,23 @@ pub struct MacroBank {
 
 impl MacroBank {
     pub fn load_file(path: &Path) -> Result<Self> {
-        let bytes = fs::read(path)
+        use std::io::Read as _;
+        let file = fs::File::open(path)
             .with_context(|| format!("Failed to read macro bank: {}", path.display()))?;
+        let mut bytes = Vec::with_capacity(MACRO_FILE_LEN);
+        file.take((MACRO_FILE_LEN + 1) as u64)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("Failed to read macro bank: {}", path.display()))?;
+        if bytes.len() > MACRO_FILE_LEN {
+            debug_log::log(
+                "SEC_IO",
+                &format!(
+                    "rejected oversized macro bank {} (> {MACRO_FILE_LEN} bytes)",
+                    path.display()
+                ),
+            );
+            bail!("Invalid macro bank size: exceeds maximum {MACRO_FILE_LEN} bytes");
+        }
         Self::from_bytes(&bytes)
     }
 
@@ -688,8 +703,25 @@ impl MacroBank {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(path, bytes)
-            .with_context(|| format!("Failed to save macro bank: {}", path.display()))?;
+        let parent_dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("macros");
+        let tmp_path = parent_dir.join(format!(".{file_name}.tmp.{}", std::process::id()));
+        if let Err(e) = fs::write(&tmp_path, bytes) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e)
+                .with_context(|| format!("Failed to save macro bank: {}", path.display()));
+        }
+        if let Err(e) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e)
+                .with_context(|| format!("Failed to save macro bank: {}", path.display()));
+        }
         Ok(())
     }
 }
@@ -720,6 +752,25 @@ mod tests {
 
         let roundtrip = MacroEntry::disassemble_bytecode("Test Burst".to_string(), &bytecode);
         assert_eq!(roundtrip.actions, entry.actions);
+
+        let mut side_macro = MacroEntry::new("Side Buttons");
+        side_macro
+            .actions
+            .push(MacroAction::MouseDown(MouseButton::Backward));
+        side_macro
+            .actions
+            .push(MacroAction::MouseUp(MouseButton::Backward));
+        side_macro
+            .actions
+            .push(MacroAction::MouseDown(MouseButton::Forward));
+        side_macro
+            .actions
+            .push(MacroAction::MouseUp(MouseButton::Forward));
+        let side_bytecode = side_macro.compile_bytecode().unwrap();
+        assert_eq!(side_bytecode[0], OP_MOUSE_BACKWARD_DOWN);
+        assert_eq!(side_bytecode[1], OP_MOUSE_BACKWARD_UP);
+        assert_eq!(side_bytecode[2], OP_MOUSE_FORWARD_DOWN);
+        assert_eq!(side_bytecode[3], OP_MOUSE_FORWARD_UP);
     }
 
     #[test]
@@ -769,5 +820,13 @@ mod tests {
 
         let loaded = MacroBank::from_bytes(&bytes).unwrap();
         assert_eq!(loaded.macros.len(), 0);
+    }
+
+    #[test]
+    fn test_oversized_macro_bank_rejected() {
+        let tmp = std::env::temp_dir().join("em624_test_oversized_macros.bin");
+        fs::write(&tmp, vec![0u8; MACRO_FILE_LEN + 64]).unwrap();
+        assert!(MacroBank::load_file(&tmp).is_err());
+        let _ = fs::remove_file(&tmp);
     }
 }

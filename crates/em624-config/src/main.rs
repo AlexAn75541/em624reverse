@@ -36,10 +36,7 @@ fn main() -> Result<()> {
         [700.0, 500.0]
     };
 
-    let window_title = format!(
-        "E-DRA EM624 Gaming Mouse Configurator v{}",
-        env!("CARGO_PKG_VERSION")
-    );
+    let window_title = i18n::Strings::window_title(app_cfg.language);
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_inner_size([880.0, 640.0])
         .with_min_inner_size(min_size)

@@ -1,11 +1,16 @@
-name: CI - Cross-Platform Build & Pre-Release
+name: CI - Cross-Platform Build & Release
 
 on:
   push:
     branches: [ main, new-version ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, new-version ]
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -94,6 +99,18 @@ jobs:
           if (Test-Path "dist/$pkgName/exampleProfiles") {
             throw "exampleProfiles must not be included in shipped packages"
           }
+          foreach ($entry in @(
+            @{ Name = "em624-driver.exe"; Max = 5242880 },
+            @{ Name = "em624-cli.exe"; Max = 5242880 },
+            @{ Name = "em624-config.exe"; Max = 20971520 }
+          )) {
+            $bin = $entry.Name
+            $size = (Get-Item "dist/$pkgName/$bin").Length
+            Write-Host "${bin}: ${size} bytes (max $($entry.Max))"
+            if ($size -gt $entry.Max) {
+              throw "${bin} exceeds size budget (${size} > $($entry.Max) bytes)"
+            }
+          }
           Compress-Archive -Path "dist/$pkgName" -DestinationPath "$pkgName.zip" -Force
           Get-Item "$pkgName.zip"
 
@@ -114,6 +131,18 @@ jobs:
             echo "exampleProfiles must not be included in shipped packages"
             exit 1
           fi
+          for bin in em624-driver em624-cli em624-config; do
+            sz=$(wc -c < "dist/em624-linux-x64/$bin")
+            max_sz=5242880
+            if [ "$bin" = "em624-config" ]; then
+              max_sz=20971520
+            fi
+            echo "${bin}: ${sz} bytes (max ${max_sz})"
+            if [ "$sz" -gt "$max_sz" ]; then
+              echo "${bin} exceeds size budget (${sz} > ${max_sz} bytes)"
+              exit 1
+            fi
+          done
           cd dist
           zip -r ../em624-linux-x64.zip em624-linux-x64
           cd ..
@@ -135,9 +164,9 @@ jobs:
           path: em624-linux-x64.zip
 
   prerelease:
-    name: Publish Pre-Release
+    name: Publish Pre-Release (new-version)
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/new-version'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -163,45 +192,173 @@ jobs:
           name: package-linux-x64
           path: packages
 
-      - name: List Downloaded Packages
-        run: |
-          ls -lh packages/
-
-      - name: Generate Release Notes
-        run: |
-          cat << 'EOF' > release_notes.txt
-          Automated continuous build of the **E-DRA EM624 Mouse Configurator**.
-
-          ### Complete Packages Included:
-          - **Windows (x64)**: `em624-windows-x64.zip` (`em624-driver.exe`, `em624-config.exe`, `em624-cli.exe`, `LICENSE`)
-          - **Windows on ARM (ARM64)**: `em624-windows-arm64.zip` (`em624-driver.exe`, `em624-config.exe`, `em624-cli.exe`, `LICENSE`)
-          - **Linux (x64)**: `em624-linux-x64.zip` (`em624-driver`, `em624-config`, `em624-cli`, `LICENSE`)
-
-          ### Features:
-          - **100% Native Offline Rust UI** (eframe/egui): zero HTML, zero webview, zero network activity.
-          - Proportioned mouse layout with numbered badges (1..7).
-          - Real-time 15-step calibrated DPI tuning (`200` to `12,000 DPI`) for SunplusIT SPCP6662.
-          - Authentic game button preservation with safe Stage 6 masking and checksum recalculation.
-          - Built-in `.bin` to safe `.em624` profile conversion tool.
-          EOF
-
       - name: Publish or Update GitHub Pre-Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Swap updated build artifacts into the single continuous pre-release section on every commit
+          VERSION=$(grep -m1 '^version' crates/em624-config/Cargo.toml | cut -d'"' -f2)
+          cat << 'EOF' > release_notes.txt
+          Automated pre-release build of **E-DRA EM624 Mouse Configurator v__VERSION__** from `new-version`.
+
+          ### Packages
+          - **Windows (x64)**: `em624-windows-x64.zip`
+          - **Windows (ARM64)**: `em624-windows-arm64.zip`
+          - **Linux (x64)**: `em624-linux-x64.zip`
+          EOF
+          sed -i "s/__VERSION__/${VERSION}/g" release_notes.txt
           if ! gh release view "pre-release" > /dev/null 2>&1; then
             gh release create "pre-release" \
               packages/em624-windows-x64.zip \
               packages/em624-windows-arm64.zip \
               packages/em624-linux-x64.zip \
-              --title "E-DRA EM624 Mouse Configurator (Pre-Release)" \
+              --title "E-DRA EM624 Configurator v${VERSION} (Pre-Release)" \
               --notes-file release_notes.txt \
               --prerelease \
               --target "$GITHUB_SHA"
           else
-            gh release edit "pre-release" --notes-file release_notes.txt || true
+            gh release edit "pre-release" \
+              --title "E-DRA EM624 Configurator v${VERSION} (Pre-Release)" \
+              --notes-file release_notes.txt || true
             gh release upload "pre-release" \
+              packages/em624-windows-x64.zip \
+              packages/em624-windows-arm64.zip \
+              packages/em624-linux-x64.zip \
+              --clobber
+          fi
+
+  release:
+    name: Audit & Publish Autonomous Release
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Verify Crate Version Parity & Clean Repo State
+        id: ver
+        run: |
+          V_DRV=$(grep -m1 '^version' crates/em624-driver/Cargo.toml | cut -d'"' -f2)
+          V_CLI=$(grep -m1 '^version' crates/em624-cli/Cargo.toml | cut -d'"' -f2)
+          V_CFG=$(grep -m1 '^version' crates/em624-config/Cargo.toml | cut -d'"' -f2)
+          echo "Versions: driver=$V_DRV cli=$V_CLI config=$V_CFG"
+          if [ -z "$V_CFG" ] || [ "$V_DRV" != "$V_CFG" ] || [ "$V_CLI" != "$V_CFG" ]; then
+            echo "Workspace crate version mismatch!"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            if [ "$TAG_VER" != "$V_CFG" ]; then
+              echo "Git tag v$TAG_VER does not match Cargo version $V_CFG"
+              exit 1
+            fi
+          fi
+          if [ -n "$(git ls-files reversed-shit extracted)" ]; then
+            echo "Proprietary extracted directories must never be tracked in git"
+            exit 1
+          fi
+          echo "version=$V_CFG" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V_CFG" >> "$GITHUB_OUTPUT"
+
+      - name: Download Windows x64 Package
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: package-windows-x64
+          path: packages
+
+      - name: Download Windows ARM64 Package
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: package-windows-arm64
+          path: packages
+
+      - name: Download Linux x64 Package
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: package-linux-x64
+          path: packages
+
+      - name: Audit Packaged Release Archives
+        run: |
+          mkdir -p /tmp/audit_unzip
+          for zip_file in packages/em624-windows-x64.zip packages/em624-windows-arm64.zip packages/em624-linux-x64.zip; do
+            echo "=== Auditing $zip_file ==="
+            rm -rf /tmp/audit_unzip/*
+            unzip -q "$zip_file" -d /tmp/audit_unzip
+            if find /tmp/audit_unzip -type f \( -iname '*.md' -o -path '*exampleProfiles*' \) | grep -q .; then
+              echo "Forbidden markdown or exampleProfiles content inside $zip_file"
+              exit 1
+            fi
+            file_count=$(find /tmp/audit_unzip -type f | wc -l)
+            echo "File count: $file_count"
+            if [ "$file_count" -ne 4 ]; then
+              find /tmp/audit_unzip -type f
+              echo "Expected exactly 4 files (driver, config, cli, LICENSE) inside $zip_file"
+              exit 1
+            fi
+            while IFS= read -r -d '' bin; do
+              bname=$(basename "$bin")
+              sz=$(wc -c < "$bin")
+              max_sz=5242880
+              if [[ "$bname" == em624-config* ]]; then
+                max_sz=20971520
+              fi
+              echo "  ${bname}: ${sz} bytes (max ${max_sz})"
+              if [ "$sz" -gt "$max_sz" ]; then
+                echo "Binary $bin exceeds size budget (${sz} > ${max_sz} bytes)"
+                exit 1
+              fi
+            done < <(find /tmp/audit_unzip -type f ! -name 'LICENSE' -print0)
+          done
+          sha256sum packages/*.zip
+
+      - name: Generate v${{ steps.ver.outputs.version }} Release Notes
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          SHA_WIN_X64=$(sha256sum packages/em624-windows-x64.zip | awk '{print $1}')
+          SHA_WIN_ARM64=$(sha256sum packages/em624-windows-arm64.zip | awk '{print $1}')
+          SHA_LIN_X64=$(sha256sum packages/em624-linux-x64.zip | awk '{print $1}')
+          cat << 'EOF' > release_notes.txt
+          Autonomous GitHub Actions release of **E-DRA EM624 Configurator v__VERSION__**.
+
+          ### Verified Packages (`em624-driver`, `em624-config`, `em624-cli`, `LICENSE`)
+          | Platform | Archive | SHA-256 |
+          |---|---|---|
+          | Windows (x64) | `em624-windows-x64.zip` | `__SHA_WIN_X64__` |
+          | Windows (ARM64) | `em624-windows-arm64.zip` | `__SHA_WIN_ARM64__` |
+          | Linux (x64) | `em624-linux-x64.zip` | `__SHA_LIN_X64__` |
+
+          ### Highlights in v__VERSION__
+          - **3-Binary Native Architecture**: Decoupled `em624-driver` (OS Local IPC daemon over Unix Socket / Named Pipe), `em624-config` (native egui/glow desktop UI), and `em624-cli` (full CLI + `diag` hardware diagnostics & telemetry).
+          - **Stock-Verified Hardware & Button Mapping**: Exact 1..7 switch mapping, `0x08`/`0x10` side-button masks, `0x07C4/0x07C5/0x07B4` LED live sync, 15 calibrated DPI steps (`200..12000`), and locked Stage 6 protection.
+          - **Staged DPI & Hybrid `Flash & Soft-Replug`**: DPI changes stage cleanly until flashed; hybrid **Flash & Soft-Replug** button (with App Settings toggle to separate `Flash to Mouse` and `Replug USB`) applies profile & soft-replugs via HID `0x40 0x0E` without Admin/sudo.
+          - **Full EN/VI Parity & App Hardening**: Complete English/Vietnamese UI, double-click button binding, debug-logged macro memory budget, bounded IPC/file I/O, atomic saves, and HTTPS/SSRF font validation.
+          EOF
+          sed -i "s/__VERSION__/${VERSION}/g; s/__SHA_WIN_X64__/${SHA_WIN_X64}/g; s/__SHA_WIN_ARM64__/${SHA_WIN_ARM64}/g; s/__SHA_LIN_X64__/${SHA_LIN_X64}/g" release_notes.txt
+
+      - name: Create or Update GitHub Release (${{ steps.ver.outputs.tag }})
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          TITLE="E-DRA EM624 Configurator ${TAG}"
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" \
+              packages/em624-windows-x64.zip \
+              packages/em624-windows-arm64.zip \
+              packages/em624-linux-x64.zip \
+              --title "$TITLE" \
+              --notes-file release_notes.txt \
+              --latest \
+              --target "$GITHUB_SHA"
+          else
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes-file release_notes.txt \
+              --latest
+            gh release upload "$TAG" \
               packages/em624-windows-x64.zip \
               packages/em624-windows-arm64.zip \
               packages/em624-linux-x64.zip \

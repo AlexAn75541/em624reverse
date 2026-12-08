@@ -8,7 +8,9 @@ use std::ptr::null_mut;
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM};
+use windows_sys::core::BOOL;
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetDoubleClickTime, SetDoubleClickTime};
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, RegisterRawInputDevices, HRAWINPUT, RAWINPUT,
@@ -16,10 +18,15 @@ use windows_sys::Win32::UI::Input::{
     RIM_TYPEMOUSE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW,
-    SystemParametersInfoW, TranslateMessage, HWND_MESSAGE, MSG, PM_REMOVE, QS_ALLINPUT,
-    SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETMOUSE, SPI_GETMOUSESPEED, SPI_GETWHEELSCROLLLINES,
-    SPI_SETMOUSE, SPI_SETMOUSESPEED, SPI_SETWHEELSCROLLLINES, WM_INPUT,
+    AdjustWindowRectEx, CallWindowProcW, CreateWindowExW, DestroyWindow, DispatchMessageW,
+    EnumWindows, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindowVisible,
+    MsgWaitForMultipleObjectsEx, PeekMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_MESSAGE,
+    MINMAXINFO, MSG, PM_REMOVE, QS_ALLINPUT, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETMOUSE,
+    SPI_GETMOUSESPEED, SPI_GETWHEELSCROLLLINES, SPI_SETMOUSE, SPI_SETMOUSESPEED,
+    SPI_SETWHEELSCROLLLINES, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SW_RESTORE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETMINMAXINFO, WM_INPUT, WNDPROC,
+    WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 
 const RI_MOUSE_LEFT_BUTTON_DOWN: u16 = 0x0001;
@@ -506,4 +513,200 @@ fn get_device_name(h_device: HANDLE) -> String {
         name.truncate(pos);
     }
     String::from_utf16_lossy(&name)
+}
+
+use std::sync::atomic::{AtomicI32, AtomicIsize, Ordering};
+
+static MIN_TRACK_W: AtomicI32 = AtomicI32::new(700);
+static MIN_TRACK_H: AtomicI32 = AtomicI32::new(500);
+static SUBCLASSED_HWND: AtomicIsize = AtomicIsize::new(0);
+static PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+#[repr(C)]
+struct EnumFindWindow {
+    pid: u32,
+    hwnd: HWND,
+}
+
+unsafe extern "system" fn enum_find_process_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if IsWindowVisible(hwnd) == 0 {
+        return 1;
+    }
+    let mut win_pid = 0u32;
+    let _ = GetWindowThreadProcessId(hwnd, &mut win_pid);
+    let state = &mut *(lparam as *mut EnumFindWindow);
+    if win_pid == state.pid {
+        state.hwnd = hwnd;
+        return 0;
+    }
+    1
+}
+
+fn find_current_process_hwnd() -> Option<HWND> {
+    let mut state = EnumFindWindow {
+        pid: unsafe { GetCurrentProcessId() },
+        hwnd: null_mut(),
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_find_process_window),
+            (&mut state as *mut EnumFindWindow) as LPARAM,
+        );
+    }
+    if state.hwnd.is_null() {
+        None
+    } else {
+        Some(state.hwnd)
+    }
+}
+
+unsafe extern "system" fn window_sizing_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let prev_raw = PREV_WNDPROC.load(Ordering::Acquire);
+    let prev: WNDPROC = if prev_raw == 0 {
+        None
+    } else {
+        Some(std::mem::transmute::<
+            isize,
+            unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+        >(prev_raw))
+    };
+
+    if msg == WM_GETMINMAXINFO && lparam != 0 {
+        let ret = if prev.is_some() {
+            CallWindowProcW(prev, hwnd, msg, wparam, lparam)
+        } else {
+            0
+        };
+        let mmi = &mut *(lparam as *mut MINMAXINFO);
+        let min_w = MIN_TRACK_W.load(Ordering::Acquire);
+        let min_h = MIN_TRACK_H.load(Ordering::Acquire);
+        if min_w > 0 && min_h > 0 {
+            mmi.ptMinTrackSize.x = min_w;
+            mmi.ptMinTrackSize.y = min_h;
+        }
+        return ret;
+    }
+
+    if prev.is_some() {
+        CallWindowProcW(prev, hwnd, msg, wparam, lparam)
+    } else {
+        0
+    }
+}
+
+pub fn apply_window_sizing_restriction(
+    free_resize: bool,
+    min_w: u32,
+    min_h: u32,
+    scale_factor: f32,
+) -> Result<()> {
+    let Some(hwnd) = find_current_process_hwnd() else {
+        debug_log::trace(
+            "WIN32_WINDOW",
+            "apply_window_sizing_restriction: no visible HWND yet",
+        );
+        return Ok(());
+    };
+
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as WINDOW_STYLE;
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as WINDOW_EX_STYLE;
+        let new_style = style | WS_THICKFRAME | WS_MAXIMIZEBOX;
+        if new_style != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, new_style as isize);
+        }
+
+        let sf = scale_factor.clamp(0.5, 4.0);
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: (min_w as f32 * sf).round() as i32,
+            bottom: (min_h as f32 * sf).round() as i32,
+        };
+        let _ = AdjustWindowRectEx(&mut rect, new_style, 0, ex_style);
+        let outer_w = (rect.right - rect.left).max(160);
+        let outer_h = (rect.bottom - rect.top).max(120);
+
+        MIN_TRACK_W.store(outer_w, Ordering::Release);
+        MIN_TRACK_H.store(outer_h, Ordering::Release);
+
+        let hwnd_raw = hwnd as isize;
+        if SUBCLASSED_HWND.load(Ordering::Acquire) != hwnd_raw {
+            let old = SetWindowLongPtrW(
+                hwnd,
+                GWLP_WNDPROC,
+                window_sizing_wndproc as *const () as isize,
+            );
+            if old != 0 {
+                PREV_WNDPROC.store(old, Ordering::Release);
+                SUBCLASSED_HWND.store(hwnd_raw, Ordering::Release);
+            }
+        }
+
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+        );
+        debug_log::log(
+            "WIN32_WINDOW",
+            &format!(
+                "apply_window_sizing_restriction free={} min={}x{} sf={:.2} outer_min={}x{}",
+                free_resize, min_w, min_h, sf, outer_w, outer_h
+            ),
+        );
+    }
+    Ok(())
+}
+
+pub fn set_native_window_size(client_w: u32, client_h: u32, scale_factor: f32) -> Result<()> {
+    let Some(hwnd) = find_current_process_hwnd() else {
+        debug_log::trace(
+            "WIN32_WINDOW",
+            "set_native_window_size: no visible HWND yet",
+        );
+        return Ok(());
+    };
+
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as WINDOW_STYLE;
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as WINDOW_EX_STYLE;
+        let sf = scale_factor.clamp(0.5, 4.0);
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: (client_w as f32 * sf).round() as i32,
+            bottom: (client_h as f32 * sf).round() as i32,
+        };
+        let _ = AdjustWindowRectEx(&mut rect, style, 0, ex_style);
+        let outer_w = (rect.right - rect.left).max(200);
+        let outer_h = (rect.bottom - rect.top).max(160);
+        let ok = SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            outer_w,
+            outer_h,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        debug_log::log(
+            "WIN32_WINDOW",
+            &format!(
+                "set_native_window_size {}x{} sf={:.2} outer={}x{} ok={ok}",
+                client_w, client_h, sf, outer_w, outer_h
+            ),
+        );
+    }
+    Ok(())
 }

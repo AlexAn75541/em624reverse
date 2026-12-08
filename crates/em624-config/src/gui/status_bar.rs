@@ -1,11 +1,12 @@
 use super::config::{icon_label, icon_label_colored, Icon, ThemeMode};
 use super::Em624App;
-use crate::i18n::{Language, Strings};
+use crate::i18n::{tr, Language, Strings};
 use eframe::egui::{self, Color32, ProgressBar, RichText};
 
 impl Em624App {
     /// 1st Floor: Bottom Action Button Bar
     pub fn render_first_floor_action_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let pal = self.palette();
         let busy = self.is_io_busy();
 
@@ -33,38 +34,59 @@ impl Em624App {
                     } else {
                         Color32::BLACK
                     };
-                    if ui
-                        .add_enabled(
-                            !busy,
-                            egui::Button::new(icon_label_colored(
-                                Icon::Upload,
-                                Strings::btn_flash(self.config.language),
-                                flash_btn_color,
+                    if self.config.hybrid_flash_replug {
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(icon_label_colored(
+                                    Icon::Upload,
+                                    Strings::btn_flash_and_replug(lang),
+                                    flash_btn_color,
+                                ))
+                                .fill(pal.accent),
+                            )
+                            .on_hover_text(tr(
+                                lang,
+                                "Flash settings to mouse memory and automatically soft-replug the mouse.",
+                                "Nạp thiết lập vào bộ nhớ chuột và tự động cắm lại mềm thiết bị.",
                             ))
-                            .fill(pal.accent),
-                        )
-                        .clicked()
-                    {
-                        self.flash_to_mouse();
-                    }
-
-                    let replug_label = if self.config.language == Language::Vietnamese {
-                        "Cắm lại USB"
+                            .clicked()
+                        {
+                            self.log_debug("[UI_BAR] Flash & Soft-Replug clicked");
+                            self.flash_and_replug_mouse();
+                        }
                     } else {
-                        "Replug USB"
-                    };
-                    if ui
-                        .add_enabled(
-                            !busy,
-                            egui::Button::new(icon_label(Icon::UsbReplug, replug_label)),
-                        )
-                        .on_hover_text(
-                            "Soft-unplug and replug the EM624 USB device (Linux usbfs reset / Windows PnP disable+enable).",
-                        )
-                        .clicked()
-                    {
-                        self.log_debug("[UI_BAR] Replug USB clicked");
-                        self.reset_mouse_usb();
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(icon_label_colored(
+                                    Icon::Upload,
+                                    Strings::btn_flash(lang),
+                                    flash_btn_color,
+                                ))
+                                .fill(pal.accent),
+                            )
+                            .clicked()
+                        {
+                            self.flash_to_mouse();
+                        }
+
+                        let replug_label = Strings::replug_usb(lang);
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::new(icon_label(Icon::UsbReplug, replug_label)),
+                            )
+                            .on_hover_text(tr(
+                                lang,
+                                "Soft-replug the EM624 mouse via firmware HID command (no Admin / sudo required; OS bus reset fallback).",
+                                "Cắm lại mềm chuột EM624 qua lệnh HID của firmware (không cần quyền Admin / sudo).",
+                            ))
+                            .clicked()
+                        {
+                            self.log_debug("[UI_BAR] Replug USB clicked");
+                            self.reset_mouse_usb();
+                        }
                     }
 
                     if self.config.show_mode_switcher {
@@ -92,7 +114,14 @@ impl Em624App {
                         .clicked()
                     {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Profiles (*.em624, *.bin)", &["em624", "bin"])
+                            .add_filter(
+                                tr(
+                                    lang,
+                                    "Profiles (*.em624, *.bin)",
+                                    "Tệp hồ sơ (*.em624, *.bin)",
+                                ),
+                                &["em624", "bin"],
+                            )
                             .pick_file()
                         {
                             self.load_profile_auto(path);
@@ -110,8 +139,22 @@ impl Em624App {
                         .clicked()
                     {
                         if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Safe EM624 Profile (*.em624)", &["em624"])
-                            .add_filter("Stock Compatible Profile (*.bin)", &["bin"])
+                            .add_filter(
+                                tr(
+                                    lang,
+                                    "Safe EM624 Profile (*.em624)",
+                                    "Hồ sơ EM624 an toàn (*.em624)",
+                                ),
+                                &["em624"],
+                            )
+                            .add_filter(
+                                tr(
+                                    lang,
+                                    "Stock Compatible Profile (*.bin)",
+                                    "Hồ sơ tương thích phần mềm gốc (*.bin)",
+                                ),
+                                &["bin"],
+                            )
                             .set_file_name("custom_profile.em624")
                             .save_file()
                         {
@@ -124,15 +167,24 @@ impl Em624App {
                             match res {
                                 Ok(()) => {
                                     self.file_path = Some(path.clone());
-                                    self.status_message =
-                                        format!("Saved profile to: {}", path.display());
+                                    self.status_message = match lang {
+                                        Language::English => {
+                                            format!("Saved profile to: {}", path.display())
+                                        }
+                                        Language::Vietnamese => {
+                                            format!("Đã lưu hồ sơ tới: {}", path.display())
+                                        }
+                                    };
                                     self.log_debug(&format!(
                                         "[SAVE] Saved profile to: {}",
                                         path.display()
                                     ));
                                 }
                                 Err(e) => {
-                                    self.status_message = format!("Save failed: {}", e);
+                                    self.status_message = match lang {
+                                        Language::English => format!("Save failed: {}", e),
+                                        Language::Vietnamese => format!("Lưu hồ sơ thất bại: {}", e),
+                                    };
                                     self.log_debug(&format!("[SAVE] Error: {}", e));
                                 }
                             }
@@ -144,6 +196,7 @@ impl Em624App {
 
     /// 2nd Floor: Dedicated Status Report & Progress Bar
     pub fn render_second_floor_status_bar(&mut self, ui: &mut egui::Ui) {
+        let lang = self.config.language;
         let pal = self.palette();
 
         egui::Panel::bottom("bottom_status_floor_2")
@@ -168,9 +221,9 @@ impl Em624App {
                             );
                         } else {
                             let badge_text = if self.device_connected {
-                                "USB: 1BCF:08B8 ONLINE"
+                                tr(lang, "USB: 1BCF:08B8 ONLINE", "USB: 1BCF:08B8 TRỰC TUYẾN")
                             } else {
-                                "USB: OFFLINE"
+                                tr(lang, "USB: OFFLINE", "USB: NGOẠI TUYẾN")
                             };
                             let badge_col = if self.device_connected {
                                 Color32::from_rgb(46, 213, 115)

@@ -141,17 +141,26 @@ pub fn trace(tag: &str, msg: &str) {
     write_entry(tag, msg, true);
 }
 
+fn sanitize_log_field(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| if c.is_ascii_control() { ' ' } else { c })
+        .collect()
+}
+
 fn write_entry(tag: &str, msg: &str, trace_only: bool) {
     let guard = state().lock().unwrap_or_else(|e| e.into_inner());
     if trace_only && !guard.verbose {
         return;
     }
+    let clean_tag = sanitize_log_field(tag);
+    let clean_msg = sanitize_log_field(msg);
     let line = format!(
         "[{}] [TID:{}] [{}] {}",
         format_timestamp(),
         current_tid(),
-        tag,
-        msg
+        clean_tag,
+        clean_msg
     );
     if guard.mirror_stderr {
         eprintln!("{line}");
@@ -167,7 +176,14 @@ fn write_entry(tag: &str, msg: &str, trace_only: bool) {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let Ok(mut file) = opts.open(path) {
             let _ = writeln!(file, "{line}");
             let _ = file.flush();
         }
@@ -205,5 +221,13 @@ mod tests {
         assert!(content.contains("[TEST_TRACE] verbose trace entry"));
 
         let _ = fs::remove_file(&log_file);
+    }
+
+    #[test]
+    fn sanitizes_control_chars_in_log_entries() {
+        let cleaned = sanitize_log_field("ok\r\n[FAKE] injected\x1b[31m");
+        assert!(!cleaned.contains('\r'));
+        assert!(!cleaned.contains('\n'));
+        assert!(!cleaned.contains('\x1b'));
     }
 }

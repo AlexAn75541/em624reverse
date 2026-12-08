@@ -161,6 +161,40 @@ impl DriverClient {
         }
     }
 
+    pub fn sync_keybinds(
+        &self,
+        raw: Vec<u8>,
+        include_macros: bool,
+        vid: Option<u16>,
+        pid: Option<u16>,
+    ) -> Result<&'static str> {
+        let (transport, resp) = self.call(IpcRequest::SyncKeybinds {
+            raw,
+            include_macros,
+            vid,
+            pid,
+        })?;
+        match resp {
+            IpcResponse::Ok(_) => Ok(transport),
+            IpcResponse::Err(e) => bail!("{e}"),
+            _ => bail!("Unexpected response to SyncKeybinds"),
+        }
+    }
+
+    pub fn sync_dpi(
+        &self,
+        raw: Vec<u8>,
+        vid: Option<u16>,
+        pid: Option<u16>,
+    ) -> Result<&'static str> {
+        let (transport, resp) = self.call(IpcRequest::SyncDpi { raw, vid, pid })?;
+        match resp {
+            IpcResponse::Ok(_) => Ok(transport),
+            IpcResponse::Err(e) => bail!("{e}"),
+            _ => bail!("Unexpected response to SyncDpi"),
+        }
+    }
+
     pub fn switch_mode(
         &self,
         sector1: Vec<u8>,
