@@ -1,97 +1,96 @@
-# 2048-Byte Profile EEPROM Memory Map
+# 2048-Byte Profile Memory Map
 
-This document details the exact byte layout of the 2048-byte EEPROM profile (`.bin` and `.em624`) used by the Sunplus SPCP6651B microcontroller.
+Layout of the 2048-byte profile (`.bin` / `.em624`) and of the MCU memory read with `0x40 0x09`. Offsets below are what `crates/em624-driver/src/profile.rs` reads and writes.
+
+> **Code vs AGENTS.md.** AGENTS.md section 4 lists several fields at other offsets (active-stage mask at `0x0004`, LED speed/brightness/mode at `0x0007`/`0x0008`/`0x0018`, DPI colors at `0x003C`, 4 bytes per stage). The driver uses the offsets in this chapter, and its unit tests run against the example profiles. The older offsets are not used by the driver and are not documented as fact here. Confidence labels: **[Code]** = implemented and exercised by tests or by flashing; **[Unverified]** = not confirmed on hardware.
 
 ---
 
-## High-Level Layout Overview
+## Overview
 
 ```
-Offset Range        Size         Description
-────────────────────────────────────────────────────────────────────────
-0x0000 - 0x0003     4 bytes      Hardware Signature: VID/PID (1B CF 08 B8)
-0x0004              1 byte       Active DPI Stages Bitmask (0xDF = 5 stages)
-0x0006              1 byte       Optical Sensor Orientation Bitfield (0x7F = 180°)
-0x0007              1 byte       LED Breathing Speed (1..5)
-0x0008              1 byte       LED Brightness (0 = Full, 1 = Half)
-0x0018              1 byte       LED Illumination Mode (0..6)
-0x002C - 0x002E     3 bytes      Packed DPI Stage Levels (Stages 1..6 nibbles)
-0x003C - 0x0053     24 bytes     DPI Stage RGB Colors (4 bytes/stage: R, G, B, 0x00)
-0x006F - 0x007F     17 bytes     Product String: "USB Gaming Mouse\0"
-0x00A0              1 byte       Active USB Polling Rate Index (1=125Hz .. 4=1000Hz)
-0x00A3              1 byte       Sector 0 Checksum (covers 0x0000..0x00A2)
-0x00A4              1 byte       Active Mode Byte (0x00 = Office, 0x01 = Gaming)
-0x00BF              1 byte       Sector 1 Checksum (covers 0x00A4..0x00BE)
-0x00C0 - 0x00EF     48 bytes     Office Mode 12-Key Button Mapping Table
-0x00F0              1 byte       Sector 2 Checksum (covers 0x00C0..0x00EF)
-0x00F1 - 0x0120     48 bytes     Gaming Mode 12-Key Button Mapping Table
-0x0121              1 byte       Sector 3 Checksum (covers 0x00F1..0x0120)
-0x03F8 - 0x03FE     7 bytes      Hardware Footer Block
-0x03FF              1 byte       Sector 4 Checksum (covers 0x03F8..0x03FE)
-0x0400 - 0x07FF     1024 bytes   Hardware Macro Bytecode Storage & Padding
+Offset            Size   Field
+0x0000-0x0003     4      Magic 1B CF 08 B8                                  [Code]
+0x0004            1      Polling rate (bits 5..4); other bits forced to 0xC0/0x0F by setters
+0x0005-0x0008     4      Sensor bytes; driver forces 0F 7F 7F AF (0x0006 = orientation)
+0x002B            1      DPI stage count - 1 (0..5)
+0x002C-0x002E     3      DPI step indices, one nibble per stage
+0x0039-0x0056     30     Breathing palette (label only, not decoded by the driver)
+0x0057-0x0068     18     DPI stage RGB, 3 bytes per stage (R,G,B)
+0x006F-0x0081     19     Device name string (read as bytes 111..129, NUL terminated)
+0x00A3            1      Checksum, sector 0 (0x0000..0x00A2)
+0x00A4-0x00BE     27     Mode / LED / DPI control registers
+0x00BF            1      Checksum, sector 1 (0x00A4..0x00BE)
+0x00C0-0x00EF     48     Office button table (12 x 4 bytes)
+0x00F0            1      Checksum, Office table
+0x00F1-0x0120     48     Gaming button table (12 x 4 bytes)
+0x0121            1      Checksum, Gaming table
+0x0122-0x012D     12     Fire key parameters
+0x0130-0x01D7     168    Fire key bytecode (written as a block; not decoded)
+0x01F0-0x03EF     512    Hardware macro area (packed bytecode)
+0x03F0-0x03FE     15     LED footer; 0x03F8 = LED speed, 0x03F9 = brightness
+0x03FF            1      Checksum, footer (0x03F8..0x03FE)
+0x0400-0x07FF     1024   Extended macro bank / padding
 ```
 
----
-
-## Detailed Field Descriptions
-
-### 1. Hardware Signature (`0x0000..0x0003`)
-- `0x0000`: `0x1B`
-- `0x0001`: `0xCF` (Little-endian Vendor ID: `0x1BCF`)
-- `0x0002`: `0x08`
-- `0x0003`: `0xB8` (Little-endian Product ID: `0x08B8`)
-
-### 2. Active DPI Stages Bitmask (`0x0004`)
-Bitfield representing enabled DPI stages:
-- Bit 0: Stage 1 Enabled
-- Bit 1: Stage 2 Enabled
-- Bit 2: Stage 3 Enabled
-- Bit 3: Stage 4 Enabled
-- Bit 4: Stage 5 Enabled
-- Bit 5: Stage 6 Enabled (Caution: Known MCU Lockup Trigger)
-- **Safe Driver Default**: `0xDF` (`11011111b`, Stages 1-5 enabled, Stage 6 masked).
-
-### 3. LED Lighting Mode (`0x0018`)
-- `0x00`: Breathing Mode (Cycles single DPI color)
-- `0x01`: Colorful Streaming (Rainbow spectrum flow)
-- `0x02`: Rainbow Breathing
-- `0x03`: Flowing Wave
-- `0x04`: Waltz
-- `0x05`: 4-Seasons
-- `0x06`: Completely Off (Zero illumination)
-
-### 4. Packed DPI Level Nibbles (`0x002C..0x002E`)
-Each byte stores two 4-bit nibbles representing indices from the 14-step calibrated DPI table:
-- `0x002C`: `[Stage 1 (high nibble) | Stage 2 (low nibble)]`
-- `0x002D`: `[Stage 3 (high nibble) | Stage 4 (low nibble)]`
-- `0x002E`: `[Stage 5 (high nibble) | Stage 6 (low nibble)]`
-
-### 5. DPI Stage RGB Colors (`0x003C..0x0053`)
-Each stage has 4 bytes in `[Red, Green, Blue, 0x00]` format:
-- `0x003C..0x003F`: Stage 1 Color (Default: Red `FF 00 00 00`)
-- `0x0040..0x0043`: Stage 2 Color (Default: Blue `00 00 FF 00`)
-- `0x0044..0x0047`: Stage 3 Color (Default: Green `00 FF 00 00`)
-- `0x0048..0x004B`: Stage 4 Color (Default: Yellow `FF FF 00 00`)
-- `0x004C..0x004F`: Stage 5 Color (Default: Cyan `00 FF FF 00`)
-- `0x0050..0x0053`: Stage 6 Color (Default: Magenta `FF 00 FF 00`)
+Region names used by `em624-cli diag diff` are in `protocol::region_label`.
 
 ---
 
-## 12-Key Button Mapping Tables
+## Fields
 
-The firmware maintains two tables of 12 keys (4 bytes each):
-- **Office Mode**: `0x00C0..0x00EF` (48 bytes)
-- **Gaming Mode**: `0x00F1..0x0120` (48 bytes)
+### Magic (`0x0000..0x0003`)
+`1B CF 08 B8`. Profiles without it are rejected by `MouseProfile::from_bytes` and by the IPC server.
 
-### Physical Button to Slot Index Mapping:
+### Polling rate and sensor bytes (`0x0004..0x0008`)
+- `0x0004` bits 5..4: `0`=125, `1`=250, `2`=500, `3`=1000 Hz. `set_polling_rate` writes `(old & 0x0F) | 0xC0 | rate<<4`; `apply_safe_profile` writes `(old & 0x30) | 0xCF`.
+- `0x0005..0x0008`: forced to `0F 7F 7F AF` by `apply_safe_profile`, `apply_standard_buttons`, `apply_og_compat`. `0x0006` bits 7..6 are the orientation (see [hardware.md](hardware.md)). The meaning of the other three bytes is **[Unverified]**.
 
-| Button | Physical Switch | Slot Index | Default Function |
-|---|---|---|---|
-| 1 | Left Click | Slot 0 | Left Mouse Button (`01 01 00 00`) |
-| 2 | Right Click | Slot 1 | Right Mouse Button (`01 02 00 00`) |
-| 3 | Middle Click | Slot 2 | Middle Mouse Button (`01 04 00 00`) |
-| 4 | Side 1 (Forward) | Slot 3 | Forward Button (`01 08 00 00`) |
-| 5 | Side 2 (Backward) | Slot 4 | Backward Button (`01 10 00 00`) |
-| 6 | DPI Switch | Slot 5 | DPI Loop (`08 12 00 00`) |
-| 7 | Rapid Fire | Slot 6 | Fire Key (`06 00 00 00`) |
-| 8-12 | Virtual / Macro | Slots 7..11 | Mode Switch or Macro triggers |
+### DPI (`0x002B`, `0x002C..0x002E`, `0x0057..0x0068`, `0x00A6`)
+- `0x002B` = stage count - 1, clamped to `0..5`.
+- Nibbles: `0x002C` low = stage 1, high = stage 2; `0x002D` low = stage 3, high = stage 4; `0x002E` low = stage 5, high = stage 6. Each nibble indexes the 15-step DPI table (0-14, 200-12000).
+- Colors: stage `n` (0-based) at `0x0057 + 3n`, bytes R, G, B.
+- `0x00A6` low 3 bits: currently selected stage (0-based), clamped to the stage count.
+- The Sector 0 checksum covers these bytes, so a change to `0x002B`..`0x0068` needs a new `0x00A3`.
+
+### Device name (`0x006F`)
+ASCII, e.g. `USB Gaming Mouse`. Read-only in practice.
+
+### Sector 1 control registers (`0x00A4..0x00BE`)
+| Offset | Use | Status |
+|---|---|---|
+| `0x00A4` | Active mode, low nibble: `0` = Office, nonzero = Gaming. Setters write `0x00`/`0x01`. `0x0F` is used transiently as a reload pulse. | [Code] |
+| `0x00A5` | LED mode: `0x80` OR `(mode+1)`, mode `0..6` (Breathing, Colorful, Rainbow, Flow, Waltz, 4-Seasons, Off). Value without bit 7, or low nibble 0 or >=7, reads as Off. | [Code] |
+| `0x00A6` | Selected DPI stage (low 3 bits) | [Code] |
+| `0x00A7` | Printed by `diag inspect`/telemetry as "brightness"; not written by setters | [Unverified] |
+| `0x00A8`, `0x00AA` | Set with the mode: Gaming `0x0F`/`0x18`, Office `0x00`/`0x00` | [Code], meaning [Unverified] |
+
+### LED speed and brightness (footer)
+- `0x03F8`: speed, stored as `8 - step` (UI step 1 = slowest = `7`, step 8 = fastest = `0`).
+- `0x03F9`: bit 7 = Half brightness; low bits default `0x04`.
+- Live copies are written to MCU RAM `0x07C4` / `0x07C5` with commit `0x07B4 <- 0x30`.
+- `em624-cli inspect-profile` and `telemetry` print "speed" from `0x0038` and "brightness" from `0x00A7`. These do not match the setters (`0x03F8`/`0x03F9`) and should be treated as unreliable until reconciled. **[Unverified]**
+
+### Fire key (`0x0122..0x012D`)
+Three modes at `0x0124 + 3*m` (m = 0..2): byte 0 = repeat count - 1, bytes 1-2 = interval in ms, big-endian. `set_fire_key` also zeroes `0x0122`, `0x0123`, `0x012D`. Source: stock EXE functions near `0x00566f91` and `0x0058b8e7`. `0x0130..0x01D7` is copied as a block when flashing.
+
+### Footer (`0x03F0..0x03FF`)
+LED footer written with its own `0x07` stream. `VERIFIED_FOOTER` (`07 04 00 00 00 00 00 51`) is the footer found in the reference profile; `sanitize_buttons` can overwrite `0x03F8..0x03FF` with it.
+
+### Macro areas
+`0x01F0..0x03EF` holds the packed hardware macros referenced by button records of type `0x10`. `0x0400..0x07FF` is written during a full flash. See [macros.md](macros.md).
+
+---
+
+## Button tables
+
+Two tables of 12 records x 4 bytes: Office at `0x00C0`, Gaming at `0x00F1`. Record at `table + 4*(slot-1)`. Record format, slot-to-button mapping, and type codes: [BUTTON_SPEC.md](../../markdowns/BUTTON_SPEC.md) and [hardware.md](hardware.md).
+
+`apply_standard_buttons` copies the factory table (`STANDARD_BUTTON_TABLE`) into both tables and sets `0x00A4 = 0x01`.
+`set_button_binding` writes one slot to both tables; `set_mode_button_binding` writes one table.
+
+---
+
+## Immutability
+
+`MouseProfile::save_file` refuses any path under `exampleProfiles/` that ends in `.bin`. Write changed profiles to `.em624` or another path. Saves go through a temp file and rename.

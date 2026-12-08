@@ -1,29 +1,22 @@
-# Frequently Asked Questions (FAQ)
+# FAQ
 
-### Q: Does this driver support Linux?
-**Yes.** The reverse-engineered driver and GUI are 100% written in portable Rust using `eframe`/`glow` and `hidapi`. It runs natively on Linux (X11 and Wayland) without Wine or emulation. Simply install the non-root udev rules (`scripts/install_udev.sh`).
+### Does it run on Linux?
+Yes. CI builds `em624-linux-x64`. Install the udev rule (`scripts/install_udev.sh`) so the vendor HID interface opens without root. Under WSLg the GUI removes `WAYLAND_DISPLAY` to force X11, because of a compositor crash.
 
----
+### Do I need `em624-driver` running?
+No. `em624-cli` and `em624-config` try the daemon over local IPC and fall back to direct USB. `em624-cli --direct` skips IPC.
 
-### Q: Why does the application use less than 10 MB of RAM?
-The software was engineered from day one with strict resource budgets. It uses zero Electron or Webview overhead, renders pure GPU immediate-mode vector graphics via `egui`, and continuously executes OS-level working set compaction (`HeapCompact` + `K32EmptyWorkingSet` on Windows, `malloc_trim(0)` on Linux) on tab switches and user interactions.
+### Can a bad profile brick the mouse?
+No case is known, but this is not guaranteed. A bad profile has left buttons unresponsive; replugging and flashing a known-good profile fixed it (see [Troubleshooting](troubleshooting.md)).
 
----
+### Is a flash permanent?
+Unverified. Persistence across a power cycle has not been confirmed, and the current write path does not send the stock app's `0x0E` command. Read the profile back after replugging.
 
-### Q: Can flashing a custom profile permanently brick my mouse?
-**No.** The Sunplus SPCP6651B microcontroller contains immutable factory boot ROM code that handles USB enumeration. Even if you flash invalid button tables or mismatched checksums, the mouse hardware can always be restored either via our CLI (`cargo run -- apply-profile exampleProfiles/DailyUse.em624`) or by clicking "Default" in the stock vendor utility.
+### Why is stage 6 locked?
+Enabling stage 6 (bit 5 of byte `0x0004`) is associated with dead buttons. The tools mask it by default. The cause in the firmware is not understood.
 
----
+### Does it work with other Sunplus mice?
+Unknown. Only the EM624 (`1BCF:08B8`) is supported. The CLI accepts `--vid` and `--pid` overrides, but other devices may use a different protocol.
 
-### Q: Why did the official software freeze when selecting Stage 6?
-In the stock firmware, bit 5 of the active stage bitmask (`0x0004`) was inadvertently mapped to an internal hardware test interrupt on the SPCP6651B MCU. Activating this bit causes a microcontroller deadlock that halts physical button click dispatches until USB power is cycled. Our driver automatically masks this bit (`active_stages_mask &= 0xDF`) across all profiles.
-
----
-
-### Q: How do custom cloud fonts work without an internet connection?
-Once a font is verified and applied from Google Fonts or Fontshare, the TrueType font binary is permanently saved locally in your active master data directory (`.fonts/<font_name>.ttf`). Subsequent launches load the cached font directly from local disk with zero network requests.
-
----
-
-### Q: Can I use this driver for other Sunplus SPCP6651B / SPCP6662 mice?
-**Yes.** Many OEM gaming mice share the same Sunplus SPCP6651B MCU and SPCP6662 optical sensor architecture. If your device shares the same USB Feature Report protocol (`0x40`/`0x41`), this software can serve as a foundation for your mouse driver.
+### Where are settings and fonts stored?
+In `em624/` in the working directory by default. See [Installation](installation.md).

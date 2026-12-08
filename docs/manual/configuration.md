@@ -1,54 +1,37 @@
-# Configuration Guide: DPI, RGB & Button Rebinding
+# Configuration (GUI)
 
-The GUI configurator provides an intuitive interface for tuning all hardware capabilities of the EM624 mouse.
+Run `em624-config`. Tabs: Game Mode, Office Mode, Advanced, LED Lighting, Macro Manager, App Settings. Changes edit an in-memory 2048-byte profile. Nothing reaches the mouse until you flash.
 
----
+> [!NOTE]
+> Whether a flash survives a power cycle is not verified. Read the profile back after replugging to check. See [Troubleshooting](troubleshooting.md).
 
-## DPI & Optical Performance Tuning
+## Buttons (Game Mode / Office Mode)
 
-The EM624 supports up to 6 discrete DPI stages. In the **Game Mode** tab, you can configure each stage individually:
+The mouse keeps two button tables (Office and Gaming). Click a button, choose an action in the rebind dialog, and apply it. Actions include standard mouse buttons, DPI loop, keyboard keys with modifiers, media keys, macro binding, and fire key. Rebinds are written to both tables. Slot layout: `markdowns/BUTTON_SPEC.md` in the repository.
 
-1. **Active Stages Selection**: Click any of the numbered stage badges (1 to 5) to select it as the active editing target.
-2. **DPI Adjustment Slider**: Move the slider across the 14 calibrated hardware levels:
-   `[200, 400, 600, 800, 1000, 1200, 1600, 2000, 2400, 3200, 4800, 6400, 8000, 10000]`
-3. **Stage Color Customization**:
-   - Each DPI stage has a dedicated RGB LED indicator color.
-   - Adjust the RGB sliders (`R: 0..255`, `G: 0..255`, `B: 0..255`) or pick from the preset swatches (Red, Green, Blue, Yellow, Cyan, Purple, White).
-   - When switching DPI using Button 6 on the mouse, the chassis illumination flashes the corresponding stage color.
-4. **USB Polling Rate**: Select between **125 Hz**, **250 Hz**, **500 Hz**, or **1000 Hz** (1ms latency).
+## Advanced
 
----
+- DPI stages: stage count, active stage, per-stage level (14 steps, 200 to 10000 DPI), per-stage colour.
+- USB report rate (125, 250, 500, 1000 Hz). Marked `[UNFINISHED]`. Check the real rate with `em624-cli telemetry`.
+- OS pointer settings (speed, acceleration, double-click, wheel lines), applied through the platform backend named on the card.
+- Fire Key (modes 1 to 3, registers `0x0124..0x012C`). Marked `[UNFINISHED]`; the auxiliary burst bytecode is not verified against the stock app.
 
-## LED Illumination Modes
+Stage 6 is locked by default. App Settings has an option to allow it. Stage 6 is associated with dead buttons, so enable it only if you can recover (see [Troubleshooting](troubleshooting.md)).
 
-The mouse chassis features 7 built-in hardware lighting algorithms controlled by the internal MCU:
+## LED Lighting
 
-| Mode | Visual Effect | Speed Control |
-|---|---|---|
-| **Breathing** | Smoothly pulses the active DPI stage color | 1..5 seconds cycle |
-| **Colorful (Default)** | Dynamic multi-color RGB streaming wave | 1..5 seconds speed |
-| **Rainbow Breathing** | Pulses through the entire RGB color spectrum | 1..5 seconds speed |
-| **Flowing Wave** | Chasing light wave effect across chassis edge | 1..5 seconds speed |
-| **Waltz** | Alternating dual-color rhythmic strobe | 1..5 seconds speed |
-| **4-Seasons** | Slow seasonal temperature transition | 1..5 seconds speed |
-| **Off** | Turns off all chassis LEDs completely | N/A |
+Modes: breathing, multicolor, rainbow, flow, waltz, seasons, off. Speed and brightness (full or half) are adjustable. The CLI accepts speed 1 to 8; the profile notes list 1 to 5, so values above 5 are unverified.
 
----
+## Macro Manager
 
-## Button Rebinding Engine
+Edits macro entries and packs them into profile region `0x01F0..0x03EF`. See [Macros](macros.md).
 
-To customize any of the 7 physical buttons:
+## Flashing
 
-1. Click on the button in the diagram or select it from the button list.
-2. The **Rebind Modal Dialog** opens, displaying 4 distinct category tabs:
-   - **Standard Mouse Actions**: Left Click, Right Click, Middle Click, Forward (Side 1), Backward (Side 2), DPI Loop.
-   - **Keyboard Keys & Hotkeys**:
-     - Single key remapping across all standard US QWERTY keys (A-Z, 0-9, F1-F12, Space, Enter, Escape, Arrow keys, etc.).
-     - Modifier combinations: check **Ctrl**, **Shift**, **Alt**, or **Windows** to create instant chord shortcuts (e.g. `Ctrl + Shift + T`, `Alt + F4`).
-   - **Consumer & Multimedia**:
-     - Media controls: Play/Pause, Next Track, Previous Track, Stop, Volume Up, Volume Down, Mute.
-     - Browser shortcuts: Home, Refresh, Back, Forward.
-     - System tools: Calculator, Mail, My Computer.
-   - **Rapid Fire / Burst Key**: Configures Button 7 to emit rapid successive left clicks with custom millisecond intervals.
-3. Click **Apply Rebind**. The change is instantly reflected in the profile view and synchronized to both internal tables (Office & Gaming).
-4. Click **Apply to Mouse** in the bottom bar to write your changes to the mouse EEPROM.
+The bottom bar has the flash action and `Replug USB`. By default they are one combined button (`hybrid_flash_replug`); App Settings can split them.
+
+## App Settings
+
+Language (English, Vietnamese), theme, UI scale, window sizing, fonts, data directory, safety options, and debug logging. See [Typography](typography.md) and [Window sizing](window-sizing.md).
+
+The CLI covers the same operations: `set-dpi`, `set-led`, `set-fire`, `set-polling`, `set-mode`, `rebind`, `macro`. See [CLI reference](cli-reference.md).

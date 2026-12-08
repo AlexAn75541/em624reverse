@@ -1,73 +1,44 @@
-# Linux Setup Guide — E-DRA EM624 Mouse Configurator
+# Linux setup
 
-The `em624` driver and GUI are compiled as a single native, standalone binary using Rust, `hidapi`, and `egui`. It contains zero webviews, zero HTML, and zero network calls.
+Build or download the three binaries: `em624-config` (GUI), `em624-cli`, `em624-driver`. See `docs/manual/installation.md` for packages and build steps.
 
----
+## Runtime libraries
 
-## 1. System Dependencies
+The GUI needs OpenGL and X11/Wayland libraries.
 
-To run the graphical desktop interface on Linux, the windowing and graphics libraries are required.
-
-### Ubuntu / Debian / Pop!_OS / Linux Mint
 ```bash
-sudo apt update
+# Debian / Ubuntu
 sudo apt install -y libudev1 libgl1 libx11-6 libxcursor1 libxrandr2 libxi6 libxkbcommon0
-```
 
-### Fedora / RHEL / AlmaLinux
-```bash
+# Fedora
 sudo dnf install -y systemd-libs mesa-libGL libX11 libXcursor libXrandr libXi libxkbcommon
-```
 
-### Arch Linux / Manjaro
-```bash
+# Arch
 sudo pacman -S --needed systemd-libs mesa libx11 libxcursor libxrandr libxi libxkbcommon
 ```
 
----
+## USB permissions
 
-## 2. USB Permissions (udev rule)
+Install the udev rule from the repository root:
 
-By default, Linux limits raw USB HID access on vendor-defined interfaces to the `root` user. To allow your user account to configure the mouse without `sudo`:
-
-1. Create a udev rule file:
-   ```bash
-   sudo nano /etc/udev/rules.d/99-em624.rules
-   ```
-
-2. Add this line:
-   ```udev
-   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1bcf", ATTRS{idProduct}=="08b8", MODE="0666", TAG+="uaccess"
-   ```
-
-3. Reload udev rules and reconnect your mouse:
-   ```bash
-   sudo udevadm control --reload-rules
-   sudo udevadm trigger
-   ```
-
----
-
-## 3. Running the Configurator
-
-### Launch Native Graphical UI
 ```bash
-./em624
-# or explicitly:
-./em624 gui
+sudo bash scripts/install_udev.sh
 ```
 
-### Command Line Usage (Headless / Terminal)
+This writes `/etc/udev/rules.d/99-em624.rules` for `1bcf:08b8` (mode `0666`, `uaccess`) and reloads udev. Replug the mouse.
+
+## Running
+
 ```bash
-# List HID endpoints:
-./em624 list
-
-# Probe live mouse hardware memory:
-./em624 probe
-
-# Apply a profile:
-./em624 apply-profile exampleProfiles/WarThunder.em624
-
-# Convert a stock vendor profile:
-./em624 convert-profile exampleProfiles/WarThunder.bin -o custom.em624
+./em624-config            # GUI
+./em624-cli list          # HID devices
+./em624-cli probe         # read live mouse state
+./em624-cli apply-profile exampleProfiles/DailyUse.em624
+./em624-driver            # optional daemon (Unix socket)
 ```
+
+The CLI and GUI use `em624-driver` over a Unix socket (`$XDG_RUNTIME_DIR/em624-driver.sock`, or `/tmp/em624-driver-<uid>.sock`) when it is running, and otherwise talk to USB directly. `em624-cli --direct` forces direct USB.
+
+## WSL
+
+WSL has no USB passthrough by default, so the mouse is not visible without extra setup (e.g. `usbipd`). That setup is untested here. In WSLg the GUI removes `WAYLAND_DISPLAY` to use X11.
