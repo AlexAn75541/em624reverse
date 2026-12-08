@@ -1,44 +1,10 @@
-[package]
-name = "em624-driver"
-version = "1.0.1"
-edition = "2021"
-authors = ["Aretzera"]
-license = "MIT"
-description = "Cross-platform driver & configuration GUI/CLI for E-DRA EM624 gaming mouse (SunplusIT SPCP6662 / 6662IC)"
-
-[dependencies]
-hidapi = { version = "2.6", default-features = false, features = ["linux-native"] }
-clap = { version = "4.5", features = ["derive"] }
-anyhow = "1.0"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
-rfd = "0.18"
-image = { version = "0.25", default-features = false, features = ["png", "ico"] }
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.101", features = [
-    "Win32_Foundation",
-    "Win32_UI_Input",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_System_Threading",
-    "Win32_System_ProcessStatus",
-    "Win32_System_Memory",
-    "Win32_System_Console",
-] }
-
-[target.'cfg(target_os = "windows")'.build-dependencies]
-winres = "0.1"
-
-[[bin]]
-name = "em624-reversed"
-path = "src/main.rs"
+[workspace]
+resolver = "2"
+members = [
+    "crates/em624-driver",
+    "crates/em624-cli",
+    "crates/em624-config",
+]
 
 [profile.release]
 opt-level = 3

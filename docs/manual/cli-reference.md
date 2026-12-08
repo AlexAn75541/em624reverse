@@ -1,100 +1,75 @@
-# CLI Command Reference
+# CLI Command Reference (`em624-cli`)
 
-In addition to the GUI configurator, `em624-reversed` provides an extensive suite of command-line tools for headless administration, batch profile auditing, automated flashing, and packet sniffing.
+`em624-cli` provides complete headless device configuration, profile inspection/conversion, live telemetry & system checks, and hardware diagnostics over `em624-driver` local IPC (with automatic direct USB HID fallback).
 
----
-
-## Command Overview
-
-```
-Usage: em624-reversed [OPTIONS] [COMMAND]
-
-Commands:
-  gui               Launch the cross-platform GUI configurator (default)
-  list              Enumerate all connected USB HID devices and highlight candidate mice
-  inspect-profile   Inspect and validate a 2048-byte profile binary (.bin / .em624)
-  apply-profile     Flash a profile to mouse EEPROM memory with verified checksums
-  read-profile      Dump the 2048-byte active profile from mouse EEPROM to a binary file
-  fix-profile       Repair checksums, button tables, and sensor orientation in a profile file
-  repair-profiles   Batch-scan and repair an entire directory of profile files
-  listen            Listen for mouse input events via raw hardware packet sniffer
-  help              Print this message or the help of the given subcommand(s)
-```
+Global flags available on every command:
+- `--direct`: Bypass `em624-driver` local IPC and communicate directly with USB HID.
+- `--socket <PATH>`: Custom Unix socket (Unix) or Named Pipe (Windows) endpoint.
+- `--vid <VID>` / `--pid <PID>`: Override target USB VID/PID (default `0x1BCF:0x08B8`).
+- `-v, --verbose`: Enable verbose timestamped debug logging to `em624/.logs/debug.log` and `stderr` (or set `EM624_DEBUG=1`).
 
 ---
 
-## Detailed Command Documentation
+## Commands Overview
 
-### 1. `list`
-Enumerates connected USB HID devices and detects the vendor interface (`Usage Page 0xFF00, Usage 0x01`):
+```text
+driver-status     Query em624-driver IPC daemon and connected mouse status
+list              Enumerate all connected USB HID devices (highlights 1BCF:08B8)
+inspect-profile   Decode a 2048-byte .bin or .em624 profile file and check 5 checksums
+apply-profile     Flash a 2048-byte profile (.em624 or .bin) to mouse hardware
+read-profile      Dump active 2048-byte profile from mouse EEPROM
+probe             Live probe of connected mouse hardware state
+convert-profile   Repair/convert a .bin profile to safe .em624 (never touches *.bin)
+convert-all       Batch-convert all .bin profiles in a directory to .em624
+fix-orientation   Enforce 180-deg SPCP6662 sensor orientation (0x0006 = 0x7F)
+export            Export a 2048-byte stock-compatible .bin file
+set-mode          Switch active mode ('gaming' | 'office') offline or live
+set-polling       Configure USB polling rate (125 | 250 | 500 | 1000 Hz)
+set-dpi           Configure DPI stages, calibrated levels (0..=14), RGB colors
+set-led           Configure LED mode, speed (1..=8), and brightness (full | half)
+set-fire          Configure Fire Key burst count & interval (Modes 1..=3)
+rebind            Rebind button slot (1..=12) on --mode both|gaming|office
+macro             Manage macro banks (27,200B) and pack/unpack EEPROM 0x01F0..0x03EF
+os-mouse          Read or apply OS-level pointer speed, precision, double-click, wheel
+reset-usb         Soft-unplug & replug EM624 USB (Linux usbfs / Windows PnP)
+telemetry         Deep system/EEPROM check + live raw & converted capture report
+listen            Live raw input packet sniffer (alias: sniff)
+log-viewer        Stream em624/.logs/debug.log in real time
+diag              Embedded low-level diagnostic suite (list, probe, inspect, diff, capture, suite, test-commit0e)
+```
+
+---
+
+## Key Diagnostic & Hardware Verification Examples
+
+### Deep Telemetry & Polling Rate Verification (`telemetry`)
+Runs system/IPC/HID/EEPROM checks, captures raw HID/Raw-Input frames with microsecond timestamps, and computes true Hz (`mean`, `p50`, `p95`, `p99`, `max`, jitter ms), motion counts, click hold durations, peak CPS, and `<4ms` chatter detection:
 
 ```bash
-cargo run -- list
+# Quick non-blocking system, permissions & EEPROM audit only
+em624-cli --verbose telemetry --no-capture
+
+# 10-second live capture (move mouse + click buttons) and save full raw+converted JSON
+em624-cli telemetry --seconds 10 --out telemetry_report.json
+
+# Export CSV containing both raw_hex and decoded fields
+em624-cli telemetry --seconds 5 --out telemetry_capture.csv
 ```
 
----
-
-### 2. `inspect-profile <FILE>`
-Parses and displays the decoded fields of any profile file, verifying the 5 hardware checksum sectors:
-
+### USB Soft-Replug (`reset-usb`)
 ```bash
-cargo run -- inspect-profile exampleProfiles/DailyUse.em624
+em624-cli reset-usb
 ```
 
-**Output includes:**
-- Magic hardware signature (VID `0x1BCF`, PID `0x08B8`).
-- Active DPI stage bitmask and Stage 6 safety check.
-- Calibrated DPI values for stages 1..6.
-- Stage RGB colors in hex format.
-- Sensor orientation register analysis (`0x0006`).
-- Decoded 12-key button mapping tables for Office and Gaming modes.
-- Pass/Fail verification for all 5 checksum sectors.
-
----
-
-### 3. `apply-profile <FILE> [--buttons <standard|keep>]`
-Transmits and burns a 2048-byte profile into mouse EEPROM:
-
+### Profile Inspection, Recovery & Button Rebinding
 ```bash
-# Standard mode (Recommended): Enforces standard mouse clicks + verified checksums
-cargo run -- apply-profile exampleProfiles/DailyUse.em624 --buttons standard
+# Restore safe default profile
+em624-cli apply-profile exampleProfiles/DailyUse.em624 --buttons standard
 
-# Keep mode: Preserves authentic custom keybindings (e.g. game macros)
-cargo run -- apply-profile exampleProfiles/Valorant+CS2.em624 --buttons keep
-```
+# Bind Gaming-mode Forward button (slot 2) to Spacebar without touching Office mode
+em624-cli rebind --slot 2 --mode gaming --action key:space --live
 
----
-
-### 4. `read-profile <OUTPUT_FILE>`
-Dumps the current profile from mouse RAM/EEPROM over USB Feature Report `0x40 0x09` into a local `.bin` file:
-
-```bash
-cargo run -- read-profile dumped_mouse_profile.bin
-```
-
----
-
-### 5. `fix-profile <INPUT_FILE> [-o <OUTPUT_FILE>]`
-Repairs broken button tables, clamps Stage 6, enforces 180° sensor orientation, and recalculates all 5 checksums in a single step:
-
-```bash
-cargo run -- fix-profile broken_profile.bin -o repaired_profile.em624
-```
-
----
-
-### 6. `repair-profiles [DIRECTORY]`
-Recursively scans a folder of `.bin` and `.em624` files, repairing any broken profiles in batch:
-
-```bash
-cargo run -- repair-profiles exampleProfiles/
-```
-
----
-
-### 7. `listen`
-Starts the Windows Raw Input hardware packet sniffer to log real-time mouse button clicks, wheel deltas, and cursor movement directly from kernel drivers:
-
-```bash
-cargo run -- listen
+# Compare stock-EXE readback vs open-source readback byte-for-byte
+em624-cli diag probe after_stock.em624
+em624-cli diag diff before.em624 after_stock.em624
 ```

@@ -1,6 +1,12 @@
 # E-DRA EM624 Manual
 
-This manual covers the open-source Rust configurator and CLI for the E-DRA EM624 wired mouse. Start with installation and setup, or use the reference pages for the USB protocol and onboard profile format.
+Open-source Rust tools for the E-DRA EM624 wired mouse (USB `1BCF:08B8`). This is a reverse-engineering project, not a vendor product. Some features are unfinished or unverified, and the pages say so.
+
+The workspace builds three programs:
+
+- `em624-config`: desktop GUI.
+- `em624-cli`: command-line tool with an embedded `diag` suite.
+- `em624-driver`: optional local daemon. The GUI and CLI talk to it over a Unix socket (Linux) or named pipe (Windows) and fall back to direct USB.
 
 ## Setup and use
 

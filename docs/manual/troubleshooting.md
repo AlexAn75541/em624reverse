@@ -1,99 +1,61 @@
-# Troubleshooting & Recovery Bible
+# Troubleshooting and recovery
 
-This guide provides definitive troubleshooting procedures and technical root causes for all known edge cases, hardware behaviors, and recovery methods for the E-DRA EM624 gaming mouse.
+This is an unofficial reverse-engineered tool. Flashing a profile can leave the mouse in a bad state. The steps below worked in testing but are not guaranteed.
 
----
+## Cursor moves in the wrong direction or axes are swapped
 
-> ⚠️ **Active Development Notice**  
-> This driver and configuration software is an open-source reverse-engineering effort developed via static binary disassembly and dynamic USB packet analysis. While the driver includes comprehensive checksum verification and hardware clamping safeguards, users should familiarize themselves with the recovery procedures below.
+The sensor is mounted rotated 180 degrees. Byte `0x0006` of the profile sets the sensor orientation, and the project enforces `0x7F`. A profile with `0x00` there rotates motion by 90 degrees.
 
----
-
-## 1. Mouse Cursor Moves in Reverse or Swaps X/Y Axes
-
-### Symptom:
-Moving the physical mouse forward moves the cursor left or down. Moving the mouse left moves the cursor up or right.
-
-### Technical Root Cause:
-The Sunplus SPCP6662 optical gaming sensor is physically soldered to the EM624 internal circuit board in a **180° inverted position**. The optical DSP coordinate transformation register at **byte `0x0006`** controls this rotation. If a corrupted profile, vendor preset, or unverified flash writes `0x00` to this byte, the DSP applies a 270° coordinate rotation, throwing motion 90° out-of-phase with the chassis.
-
-### Immediate Fix:
-1. Open the **App Settings** tab.
-2. Click the emergency button: **"Calibrate & Fix Sensor Tracking Orientation (Emergency Axis Repair)"**.
-3. The driver immediately forces `0x0006 = 0x7F` and `0x0007 = 0x7F`, burns the EEPROM, and restores correct 1:1 tracking.
-4. Alternatively via CLI:
-   ```bash
-   cargo run -- apply-profile exampleProfiles/DailyUse.em624
-   ```
-
----
-
-## 2. Cursor Moves Fine, but All Physical Clicks Are Completely Dead
-
-### Symptom:
-The optical sensor tracks your hand movement normally, but left click, right click, side buttons, and scroll wheel do not register in the OS.
-
-### Technical Root Causes:
-
-#### Cause A: Checksum Sector 0 (`0x00A3`) or Button Tables Corrupted
-The Sunplus microcontroller validates 5 distinct sector checksums before activating button event dispatches:
-```
-checksum = (sum(sector_bytes) ^ 0x5A) & 0xFF
-```
-If byte `0x00A3` or `0x00F0`/`0x0121` fails validation, the MCU boots optical cursor tracking but **completely shuts down physical button click dispatching**.
-
-#### Cause B: Stage 6 Microcontroller Interrupt Deadlock
-In factory firmware, enabling bit 5 in byte `0x0004` (DPI Stage 6) triggers an internal hardware interrupt race condition inside the SPCP6651B MCU. The MCU locks up its input polling loop until power is cycled.
-
-### Recovery Procedure:
-
-#### Step 1: Replug Mouse (Hard Reset)
-Unplug the mouse USB cable from your computer, wait 5 seconds, and plug it back in. The microcontroller reboots into cold flash.
-
-#### Step 2: Flash Standard Clean Profile
-Open a terminal in the project directory and run:
-```powershell
-cargo run -- apply-profile exampleProfiles/DailyUse.em624 --buttons standard
-```
-The driver automatically:
-- Clamps active stages to `0xDF` (disables the Stage 6 deadlock trigger).
-- Restores factory standard button tables.
-- Recalculates all 5 checksum sectors.
-- Flashes and applies settings cleanly.
-
----
-
-## 3. Flash Error Code `0x0000001F` on Windows or `-EPIPE` on Linux
-
-### Symptom:
-During EEPROM write, the console logs `Windows error 0x0000001F` or Linux returns `Broken Pipe (-EPIPE)`.
-
-### Explanation:
-Neither `ERROR_GEN_FAILURE` nor `-EPIPE` confirms a successful write. The stock executable sends `0x0E` after one full-profile stream; the [current Rust path](protocol.md#stock-and-rust-write-paths) does not. If a transfer fails, reconnect the mouse and read the profile to a temporary file before retrying. Confirm persistence by comparing readback after a power cycle.
-
----
-
-## 4. "Device Not Detected" or Permission Denied on Linux
-
-### Symptom:
-The configurator says `No device connected` on Linux, or opening `/dev/hidraw*` fails with `Permission Denied`.
-
-### Fix:
-Linux restricts access to raw USB HID interfaces to `root` by default. Install the non-root udev rules:
+Fix with the CLI:
 
 ```bash
-sudo ./scripts/install_udev.sh
-sudo udevadm control --reload-rules && sudo udevadm trigger
+em624-cli fix-orientation
 ```
 
-Then unplug and replug the mouse USB cable.
+Alternative: flash a known-good profile, e.g. `em624-cli apply-profile exampleProfiles/DailyUse.em624`.
 
----
+## Cursor moves but clicks do nothing
 
-## 5. Official Vendor Utility Emergency Reset
+Known causes (partly understood):
 
-If you ever need to restore factory hardware defaults using the original vendor utility:
-1. Launch `extracted/EM624 Mouse.exe`.
-2. Click the **"Default"** button (triggers in-memory buffer reset from address `0x005c7cdc`).
-3. Click **"Apply"** / **"Confirm"** (triggers `Btn_Confirm1_1Click` at `0x0059bc8c`).
-4. Replug your mouse.
+- A profile checksum is wrong. The MCU checks several sectors with `(sum ^ 0x5A) & 0xFF` (see [Memory map](memory-map.md)). With a bad sector the sensor still tracks but buttons stop.
+- Stage 6 enabled (bit 5 of byte `0x0004`). The mechanism is not understood.
+- A stock profile with `0x03F9` bit `0x80` set. The CLI and `scripts/convert_profile.py` clear it.
+
+Recovery:
+
+1. Unplug the mouse, wait 5 seconds, plug it in.
+2. Flash a clean profile:
+   ```bash
+   em624-cli apply-profile exampleProfiles/DailyUse.em624 --buttons standard
+   ```
+   `--buttons standard` resets both button tables to default mouse actions and recomputes checksums.
+3. If that fails, run the stock `EM624 Mouse.exe`, click Default, then Apply.
+
+## USB write errors
+
+A Windows error `0x0000001F` or Linux `-EPIPE` during a write does not tell you whether the write worked. The stock app sends `0x0E` after a full-profile stream; the current Rust path does not (see [protocol](protocol.md#stock-and-rust-write-paths)). After an error, replug the mouse and read the profile back:
+
+```bash
+em624-cli read-profile readback.bin
+```
+
+Compare it with what you intended to write. Persistence after a power cycle is unverified.
+
+## Device not found or permission denied (Linux)
+
+Install the udev rule and replug:
+
+```bash
+sudo bash scripts/install_udev.sh
+```
+
+Then check with `em624-cli list`. See [Installation](installation.md).
+
+## Polling rate or Fire Key does not seem to apply
+
+Both features are marked `[UNFINISHED]` in the GUI. After flashing, use `Replug USB`, and verify the real rate with `em624-cli telemetry`.
+
+## Debug logs
+
+Run with `-v` / `--verbose` (CLI and driver) or enable debug mode in App Settings. Logs go to `em624/.logs/debug.log`. View them with `em624-cli log-viewer`.

@@ -1,0 +1,25 @@
+[package]
+name = "em624-cli"
+version = "1.1.0"
+edition = "2021"
+authors = ["Aretzera"]
+license = "MIT"
+description = "Full-featured CLI configurator and hardware diagnostics suite for E-DRA EM624 gaming mouse"
+
+[[bin]]
+name = "em624-cli"
+path = "src/main.rs"
+
+[dependencies]
+em624-driver = { path = "../em624-driver" }
+hidapi = { version = "2.6", default-features = false, features = ["linux-native"] }
+clap = { version = "4.5", features = ["derive"] }
+anyhow = "1.0"
+serde_json = "1.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input",
+    "Win32_UI_WindowsAndMessaging",
+] }

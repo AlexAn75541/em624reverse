@@ -1,17 +1,17 @@
-* [**Documentation Overview**](README.md)
+* [Overview](README.md)
 
-* **User Guides & How-Tos**
-  * [Installation & Linux Udev](installation.md)
-  * [DPI, RGB & Button Setup](configuration.md)
-  * [Cloud Fonts & Typography](typography.md)
-  * [Window Sizing & Presets](window-sizing.md)
-  * [Troubleshooting & Recovery](troubleshooting.md)
-  * [Frequently Asked Questions](faq.md)
+* **Setup and use**
+  * [Installation and Linux udev](installation.md)
+  * [DPI, lighting, and button setup](configuration.md)
+  * [Typography](typography.md)
+  * [Window sizing](window-sizing.md)
+  * [Troubleshooting and recovery](troubleshooting.md)
+  * [FAQ](faq.md)
 
-* **Developer & Hardware Specifications**
-  * [`em624-driver` Internals & Memory](driver-internals.md)
-  * [Silicon & Hardware Architecture](hardware.md)
-  * [USB HID Protocol & Packets](protocol.md)
-  * [2048-Byte EEPROM Memory Map](memory-map.md)
-  * [Macro Bytecode Engine & VM](macros.md)
-  * [CLI Automation & Raw Input Sniffer](cli-reference.md)
+* **Technical reference**
+  * [Driver internals](driver-internals.md)
+  * [Hardware](hardware.md)
+  * [USB HID protocol](protocol.md)
+  * [Onboard profile format](memory-map.md)
+  * [Macro bytecode](macros.md)
+  * [Command-line reference](cli-reference.md)

@@ -1,0 +1,25 @@
+[package]
+name = "em624-config"
+version = "1.1.0"
+edition = "2021"
+authors = ["Aretzera"]
+license = "MIT"
+description = "OpenMouse-inspired native desktop configurator GUI for E-DRA EM624 gaming mouse"
+
+[[bin]]
+name = "em624-config"
+path = "src/main.rs"
+
+[dependencies]
+em624-driver = { path = "../em624-driver" }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winres = "0.1"

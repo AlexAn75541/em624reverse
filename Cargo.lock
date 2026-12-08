@@ -660,22 +660,44 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "em624-driver"
-version = "1.0.1"
+name = "em624-cli"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "em624-driver",
+ "hidapi",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "em624-config"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "clap",
  "eframe",
- "hidapi",
+ "em624-driver",
  "image",
- "libc",
  "rfd",
  "serde",
  "serde_json",
  "ureq",
- "windows-sys 0.101.0",
  "winres",
+]
+
+[[package]]
+name = "em624-driver"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "hidapi",
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
