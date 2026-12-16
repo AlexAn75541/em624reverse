@@ -32,10 +32,13 @@ Source: "{#SourceDir}\em624-config.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\em624-cli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
+[Dirs]
+Name: "{app}\em624"; Permissions: users-modify
+
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcut locations:"; Flags: unchecked
 Name: "startmenuicon"; Description: "Add to Start menu app list"; GroupDescription: "Shortcut locations:"; Flags: checkedonce
 
 [Icons]
-Name: "{autodesktop}\E-DRA EM624 Configurator"; Filename: "{app}\em624-config.exe"; Tasks: desktopicon
-Name: "{group}\E-DRA EM624 Configurator"; Filename: "{app}\em624-config.exe"; Tasks: startmenuicon
+Name: "{autodesktop}\E-DRA EM624 Configurator"; Filename: "{app}\em624-config.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\E-DRA EM624 Configurator"; Filename: "{app}\em624-config.exe"; WorkingDir: "{app}"; Tasks: startmenuicon

@@ -57,4 +57,4 @@ em624-cli driver-status
 
 ## Data directory
 
-The GUI stores settings, cached fonts, and logs in `em624/` relative to the working directory (`.config`, `.fonts`, `.cache`, `.logs`). The location can be changed in App Settings.
+On Windows, the GUI stores settings, cached fonts, and logs in an `em624/` folder beside `em624-config.exe`. With the installer, this is `C:\Program Files\E-DRA EM624 Configurator\em624\`; the installer creates it with write access for standard users. Settings are in `.config`, with fonts, cache, and logs in `.fonts`, `.cache`, and `.logs`. Other platforms continue to use a folder relative to the working directory. The location can be changed in App Settings.

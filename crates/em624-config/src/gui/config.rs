@@ -95,6 +95,29 @@ impl Default for AppConfig {
 
 const MAX_CONFIG_BYTES: usize = 128 * 1024;
 
+#[cfg(any(windows, test))]
+fn data_dir_for_executable(executable_path: &Path) -> PathBuf {
+    executable_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("em624")
+}
+
+fn default_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        match std::env::current_exe() {
+            Ok(executable_path) => return data_dir_for_executable(&executable_path),
+            Err(error) => em624_driver::debug_log::log(
+                "SEC_CFG",
+                &format!("failed to resolve executable path for data directory: {error}"),
+            ),
+        }
+    }
+
+    PathBuf::from("em624")
+}
+
 fn read_bounded_string(path: &Path, max_bytes: usize) -> Option<String> {
     use std::io::Read as _;
     let file = fs::File::open(path).ok()?;
@@ -209,7 +232,7 @@ impl AppConfig {
                 }
             }
         }
-        PathBuf::from("em624")
+        default_data_dir()
     }
 
     pub fn config_dir(&self) -> PathBuf {
@@ -225,7 +248,7 @@ impl AppConfig {
     }
 
     pub fn pointer_file() -> PathBuf {
-        PathBuf::from("em624/.config/settings_path.txt")
+        default_data_dir().join(".config").join("settings_path.txt")
     }
 
     pub fn sanitize(&mut self) {
@@ -245,20 +268,38 @@ impl AppConfig {
 
     pub fn load() -> Self {
         let ptr_file = Self::pointer_file();
-        if let Some(ptr_content) = read_bounded_string(&ptr_file, 4096) {
+        #[cfg(windows)]
+        let (ptr_content, used_legacy_pointer) = {
+            let current_pointer = read_bounded_string(&ptr_file, 4096);
+            let legacy_pointer = Path::new("em624/.config/settings_path.txt");
+            if current_pointer.is_some() || legacy_pointer == ptr_file.as_path() {
+                (current_pointer, false)
+            } else {
+                let legacy_content = read_bounded_string(legacy_pointer, 4096);
+                let used_legacy = legacy_content.is_some();
+                (legacy_content, used_legacy)
+            }
+        };
+        #[cfg(not(windows))]
+        let ptr_content = read_bounded_string(&ptr_file, 4096);
+        if let Some(ptr_content) = ptr_content {
             let target_cfg = PathBuf::from(ptr_content.trim());
             if is_safe_pointer_target(&target_cfg) && target_cfg.exists() {
                 if let Some(data) = read_bounded_string(&target_cfg, MAX_CONFIG_BYTES) {
                     if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
                         cfg.sanitize();
+                        #[cfg(windows)]
+                        if used_legacy_pointer {
+                            cfg.save();
+                        }
                         return cfg;
                     }
                 }
             }
         }
 
-        let default_path = Path::new("em624/.config/settings.json");
-        if let Some(data) = read_bounded_string(default_path, MAX_CONFIG_BYTES) {
+        let default_path = default_data_dir().join(".config").join("settings.json");
+        if let Some(data) = read_bounded_string(&default_path, MAX_CONFIG_BYTES) {
             if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
                 cfg.sanitize();
                 return cfg;
@@ -271,6 +312,21 @@ impl AppConfig {
                 cfg.sanitize();
                 cfg.save();
                 return cfg;
+            }
+        }
+
+        #[cfg(windows)]
+        {
+            let legacy_path = Path::new("em624/.config/settings.json");
+            let current_default_path = default_data_dir().join(".config").join("settings.json");
+            if legacy_path != current_default_path.as_path() {
+                if let Some(data) = read_bounded_string(legacy_path, MAX_CONFIG_BYTES) {
+                    if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&data) {
+                        cfg.sanitize();
+                        cfg.save();
+                        return cfg;
+                    }
+                }
             }
         }
 
@@ -458,6 +514,15 @@ pub fn trim_working_set() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_directory_is_next_to_executable() {
+        let executable_path = Path::new("app").join("em624-config.exe");
+        assert_eq!(
+            data_dir_for_executable(&executable_path),
+            Path::new("app").join("em624")
+        );
+    }
 
     #[test]
     fn hybrid_flash_replug_defaults_true_for_legacy_json() {
