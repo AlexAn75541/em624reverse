@@ -6,13 +6,15 @@ This page tracks open work. See the [manual](docs/manual/README.md) for usage an
 
 - Three-binary workspace (`em624-driver`, `em624-cli`, `em624-config`) over local IPC with direct-USB fallback.
 - 2048-byte profile codec with five checksummed sectors. Checksums are validated against reference dumps; that does not verify live hardware writes.
-- Release CI builds `linux-x64`, `windows-x64`, `windows-arm64` zips (three binaries plus `LICENSE`).
+- Release CI builds the `linux-x64`, `windows-x64`, and `windows-arm64` ZIPs (three binaries plus `LICENSE`) and a Windows x64 Inno Setup installer.
 - CLI: `telemetry`, `listen`, `diag`, `log-viewer`, profile and device commands.
 - Debug logger writing to `em624/.logs/debug.log`.
 
 ## Needs verification on real hardware
 
 Polling rate and Fire Key are explicitly marked `[UNFINISHED]` in the GUI. The other checks below also need hardware evidence.
+
+Passive artifacts checked: `live_dump.bin` matches `exampleProfiles/DailyUse.em624` byte-for-byte. In `raw.pcapng`, 223 mouse-endpoint reports have a median 4.001 ms spacing (206 of 222 intervals fall between 3.5 and 4.5 ms), consistent with about 250 Hz in that capture; it does not test a rate change. `em624-stock-apply.pcapng` contains 18 outbound HID reports and successful USB transfer completions, including writes to `0x00A4`; it does not establish physical behavior, persistence, or Fire Key behavior.
 
 1. **Button bindings**
    - Confirm bindings take effect after `Flash to Mouse` and after `Replug USB`.

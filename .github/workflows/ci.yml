@@ -114,6 +114,34 @@ jobs:
           Compress-Archive -Path "dist/$pkgName" -DestinationPath "$pkgName.zip" -Force
           Get-Item "$pkgName.zip"
 
+      - name: Package Windows x64 Installer (Inno Setup)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler not found at $iscc"
+          }
+          $versionMatch = [regex]::Match(
+            (Get-Content "crates/em624-config/Cargo.toml" -Raw),
+            '(?m)^version\s*=\s*"([^"]+)"'
+          )
+          if (-not $versionMatch.Success) {
+            throw "Could not read the configurator version from Cargo.toml"
+          }
+          $sourceDir = (Resolve-Path "dist/em624-windows-x64").Path
+          $outputDir = (Resolve-Path "dist").Path
+          & $iscc "/DSourceDir=$sourceDir" "/DAppVersion=$($versionMatch.Groups[1].Value)" "/O$outputDir" "scripts\em624.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
+          }
+          $installer = Join-Path $outputDir "em624-setup-windows-x64.exe"
+          if (-not (Test-Path $installer)) {
+            throw "Inno Setup did not produce $installer"
+          }
+          Get-Item $installer
+
       - name: Package Linux (.zip)
         if: matrix.platform == 'linux'
         run: |
@@ -156,6 +184,13 @@ jobs:
           name: package-windows-${{ matrix.arch }}
           path: em624-windows-${{ matrix.arch }}.zip
 
+      - name: Upload Windows x64 Installer Artifact
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: package-windows-installer-x64
+          path: dist/em624-setup-windows-x64.exe
+
       - name: Upload Linux Package Artifact
         if: matrix.platform == 'linux'
         uses: actions/upload-artifact@v7.0.2
@@ -180,6 +215,12 @@ jobs:
           name: package-windows-x64
           path: packages
 
+      - name: Download Windows x64 Installer
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: package-windows-installer-x64
+          path: packages
+
       - name: Download Windows ARM64 Package
         uses: actions/download-artifact@v8.0.2
         with:
@@ -202,6 +243,7 @@ jobs:
 
           ### Packages
           - **Windows (x64)**: `em624-windows-x64.zip`
+          - **Windows (x64 installer)**: `em624-setup-windows-x64.exe` (installs under Program Files)
           - **Windows (ARM64)**: `em624-windows-arm64.zip`
           - **Linux (x64)**: `em624-linux-x64.zip`
           EOF
@@ -209,6 +251,7 @@ jobs:
           if ! gh release view "pre-release" > /dev/null 2>&1; then
             gh release create "pre-release" \
               packages/em624-windows-x64.zip \
+              packages/em624-setup-windows-x64.exe \
               packages/em624-windows-arm64.zip \
               packages/em624-linux-x64.zip \
               --title "E-DRA EM624 Configurator v${VERSION} (Pre-Release)" \
@@ -221,6 +264,7 @@ jobs:
               --notes-file release_notes.txt || true
             gh release upload "pre-release" \
               packages/em624-windows-x64.zip \
+              packages/em624-setup-windows-x64.exe \
               packages/em624-windows-arm64.zip \
               packages/em624-linux-x64.zip \
               --clobber
@@ -268,6 +312,12 @@ jobs:
           name: package-windows-x64
           path: packages
 
+      - name: Download Windows x64 Installer
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: package-windows-installer-x64
+          path: packages
+
       - name: Download Windows ARM64 Package
         uses: actions/download-artifact@v8.0.2
         with:
@@ -313,11 +363,13 @@ jobs:
             done < <(find /tmp/audit_unzip -type f ! -name 'LICENSE' -print0)
           done
           sha256sum packages/*.zip
+          sha256sum packages/em624-setup-windows-x64.exe
 
       - name: Generate v${{ steps.ver.outputs.version }} Release Notes
         run: |
           VERSION="${{ steps.ver.outputs.version }}"
           SHA_WIN_X64=$(sha256sum packages/em624-windows-x64.zip | awk '{print $1}')
+          SHA_SETUP_X64=$(sha256sum packages/em624-setup-windows-x64.exe | awk '{print $1}')
           SHA_WIN_ARM64=$(sha256sum packages/em624-windows-arm64.zip | awk '{print $1}')
           SHA_LIN_X64=$(sha256sum packages/em624-linux-x64.zip | awk '{print $1}')
           cat << 'EOF' > release_notes.txt
@@ -327,6 +379,7 @@ jobs:
           | Platform | Archive | SHA-256 |
           |---|---|---|
           | Windows (x64) | `em624-windows-x64.zip` | `__SHA_WIN_X64__` |
+          | Windows (x64 installer) | `em624-setup-windows-x64.exe` | `__SHA_SETUP_X64__` |
           | Windows (ARM64) | `em624-windows-arm64.zip` | `__SHA_WIN_ARM64__` |
           | Linux (x64) | `em624-linux-x64.zip` | `__SHA_LIN_X64__` |
 
@@ -336,7 +389,7 @@ jobs:
           - **Staged DPI & Hybrid `Flash & Soft-Replug`**: DPI changes stage cleanly until flashed; hybrid **Flash & Soft-Replug** button (with App Settings toggle to separate `Flash to Mouse` and `Replug USB`) applies profile & soft-replugs via HID `0x40 0x0E` without Admin/sudo.
           - **Full EN/VI Parity & App Hardening**: Complete English/Vietnamese UI, double-click button binding, debug-logged macro memory budget, bounded IPC/file I/O, atomic saves, and HTTPS/SSRF font validation.
           EOF
-          sed -i "s/__VERSION__/${VERSION}/g; s/__SHA_WIN_X64__/${SHA_WIN_X64}/g; s/__SHA_WIN_ARM64__/${SHA_WIN_ARM64}/g; s/__SHA_LIN_X64__/${SHA_LIN_X64}/g" release_notes.txt
+          sed -i "s/__VERSION__/${VERSION}/g; s/__SHA_WIN_X64__/${SHA_WIN_X64}/g; s/__SHA_SETUP_X64__/${SHA_SETUP_X64}/g; s/__SHA_WIN_ARM64__/${SHA_WIN_ARM64}/g; s/__SHA_LIN_X64__/${SHA_LIN_X64}/g" release_notes.txt
 
       - name: Create or Update GitHub Release (${{ steps.ver.outputs.tag }})
         env:
@@ -347,6 +400,7 @@ jobs:
           if ! gh release view "$TAG" > /dev/null 2>&1; then
             gh release create "$TAG" \
               packages/em624-windows-x64.zip \
+              packages/em624-setup-windows-x64.exe \
               packages/em624-windows-arm64.zip \
               packages/em624-linux-x64.zip \
               --title "$TITLE" \
@@ -360,6 +414,7 @@ jobs:
               --latest
             gh release upload "$TAG" \
               packages/em624-windows-x64.zip \
+              packages/em624-setup-windows-x64.exe \
               packages/em624-windows-arm64.zip \
               packages/em624-linux-x64.zip \
               --clobber

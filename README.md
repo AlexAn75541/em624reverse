@@ -7,7 +7,7 @@ An unofficial Windows and Linux configurator for the **E-DRA EM624 wired mouse**
 
 ## Quick start
 
-1. Download the matching ZIP from [GitHub Releases](https://github.com/AlexAn75541/em624reverse/releases) (Windows x64/ARM64 or Linux x64). Extract it and launch `em624-config` (`em624-config.exe` on Windows).
+1. Download the Windows x64 installer (or ZIP) from [GitHub Releases](https://github.com/AlexAn75541/em624reverse/releases). On Windows ARM64 or Linux, use the matching ZIP. The installer places the app in `C:\Program Files\E-DRA EM624 Configurator`.
 2. On Linux, follow the [USB permissions setup](docs/manual/installation.md#linux-usb-permissions) if the mouse cannot be opened.
 3. Before flashing, save a backup with `em624-cli read-profile backup.em624` (choose a new filename to avoid overwriting an earlier backup). Use [Configuration](docs/manual/configuration.md) for the GUI workflow or [CLI reference](docs/manual/cli-reference.md) for headless use.
 

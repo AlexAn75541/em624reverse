@@ -1,16 +1,17 @@
 # Installation
 
-The project ships three binaries: `em624-config` (GUI), `em624-cli`, and `em624-driver`. There is no installer and no combined binary.
+The project ships three binaries: `em624-config` (GUI), `em624-cli`, and `em624-driver`. Windows x64 releases also include an Inno Setup installer.
 
 ## Pre-built packages
 
-Download the package for your platform from [GitHub Releases](https://github.com/AlexAn75541/em624reverse/releases). CI publishes tagged releases and pre-releases from `new-version`:
+Download the package for your platform from [GitHub Releases](https://github.com/AlexAn75541/em624reverse/releases). CI publishes tagged releases and pre-releases from `new-version`. The Windows x64 installer places the three binaries and `LICENSE` in `C:\Program Files\E-DRA EM624 Configurator`. Its shortcut page lets you choose a Desktop shortcut, a Start menu app-list shortcut, or both. The Start menu entry is not a taskbar pin. The Windows ARM64 and Linux downloads remain ZIP packages.
 
 - `em624-windows-x64.zip`
+- `em624-setup-windows-x64.exe` (Windows x64 installer)
 - `em624-windows-arm64.zip`
 - `em624-linux-x64.zip`
 
-Each archive holds the three binaries and `LICENSE`. Extract it anywhere and run `em624-config` (`em624-config.exe` on Windows).
+Each ZIP holds the three binaries and `LICENSE`. Extract it anywhere and run `em624-config` (`em624-config.exe` on Windows).
 
 ## Build from source
 
